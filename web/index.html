@@ -42,6 +42,9 @@ header.top{position:sticky;top:12px;z-index:10;margin:12px 12px 0;border-radius:
 
 main{padding:26px 28px 60px;width:100%}
 h1{font-size:26px;font-weight:600;margin:0}
+.namerow{display:flex;align-items:center;gap:8px;min-width:0}
+.ren{width:30px;height:30px;padding:0;display:grid;place-items:center;border-radius:9px;border:0;background:var(--panel2);color:var(--muted);cursor:pointer;flex:none}
+.ren:hover{background:#4d4646;color:var(--text)}
 .sub{color:var(--muted);margin:2px 0 0;font-size:14px}
 
 .btn{background:var(--panel2);border:0;border-radius:10px;padding:8px 16px;cursor:pointer}
@@ -151,6 +154,46 @@ dialog h2{margin:0 0 4px;font-size:20px;font-weight:600}
 .check input{margin-top:4px}
 .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--panel2);padding:11px 20px;border-radius:12px;display:none;z-index:20;max-width:90vw;box-shadow:0 8px 28px rgba(0,0,0,.4)}
+/* player data */
+.pface{position:relative;width:40px;height:40px;border-radius:10px;overflow:hidden;flex:none;background:linear-gradient(160deg,#5a4b4b,#3a3232);display:grid;place-items:center;font-weight:700;color:var(--muted)}
+.pface img{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+.pface.big{width:56px;height:56px;border-radius:14px}
+.pd-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.pd-warn{background:rgba(234,68,68,.12);border:1px solid rgba(234,68,68,.35);color:#ffc9c9;border-radius:12px;padding:9px 12px;font-size:13px;margin-bottom:12px}
+.stat-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.09);border-radius:14px;padding:10px 12px}
+.stat .k{font-size:11px;letter-spacing:.05em;text-transform:uppercase;margin-bottom:6px}
+.mini{width:66px;padding:5px 8px;border-radius:9px;background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.1)}
+.mini.w{width:92px}
+.bar{height:6px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:9px}
+.bar i{display:block;height:100%;border-radius:99px}
+.bar.health i{background:linear-gradient(90deg,#ff4d63,#ff8f5a)}
+.bar.food i{background:linear-gradient(90deg,#e8a52f,#ffd76a)}
+.bar.xp i{background:linear-gradient(90deg,#4bd07a,#8be96f)}
+.subcard{background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.07);border-radius:16px;padding:12px 14px;margin-top:12px}
+.inv{background:rgba(0,0,0,.24);border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:14px;display:flex;gap:18px;flex-wrap:wrap;margin-top:10px}
+.inv-grid{display:grid;grid-template-columns:repeat(9,50px);gap:6px}
+.inv-col{display:flex;flex-direction:column;gap:6px}
+.slot{position:relative;width:50px;height:50px;border-radius:12px;background:linear-gradient(180deg,#332d2d,#272323);border:1px solid rgba(255,255,255,.09);display:grid;place-items:center;padding:0;cursor:pointer;transition:transform .12s,border-color .12s}
+.slot:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.32);z-index:2}
+.slot.sel{box-shadow:0 0 0 2px var(--accent) inset,0 0 0 1px var(--accent)}
+.slot.empty{background:rgba(255,255,255,.03);border-style:dashed;border-color:rgba(255,255,255,.09)}
+.slot .g{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;background:var(--g,#666);box-shadow:inset 0 -10px 16px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.25)}
+.slot.drag{opacity:.4}
+.slot.over{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.slot .tex{position:absolute;inset:0;width:100%;height:100%;padding:18%;image-rendering:pixelated;pointer-events:none}
+pre.con .cl-e{color:#ff8c84}
+pre.con .cl-w{color:#ffd76a}
+pre.con .cl-m{color:#ff9c9c;font-style:italic}
+pre.con .cl-i{color:#8be96f}
+.list .item .btn{margin-left:4px}
+.props h3{margin:0 0 12px}
+.slot .c{position:absolute;right:4px;bottom:2px;font-size:11px;font-weight:700;text-shadow:0 1px 3px #000}
+.slot .sidx{position:absolute;left:4px;top:2px;font-size:9px;color:rgba(255,255,255,.32)}
+.list .pick{cursor:pointer;border-radius:10px;padding-left:8px;padding-right:8px;margin:0 -8px}
+.list .pick:hover{background:rgba(255,255,255,.05)}
+.list .pick.on{background:rgba(255,255,255,.09)}
+@media(max-width:520px){.inv-grid{grid-template-columns:repeat(9,minmax(0,1fr))}.slot{width:100%;aspect-ratio:1;height:auto}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -188,6 +231,25 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 function every(fn, ms) { timers.push(setInterval(guard(fn), ms)); }
 const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+let PREFS = { confirm: true };
+const ask = msg => PREFS.confirm ? confirm(msg) : true;
+async function loadPrefs() {
+  const s = await api('/settings').catch(() => null);
+  if (s) PREFS.confirm = s.confirm_dialogs !== false;
+}
+function autosave(el, fn, ms = 0) {
+  if (!el) return;
+  let t;
+  const go = () => { clearTimeout(t); t = setTimeout(guard(fn), ms); };
+  el.addEventListener(ms ? 'input' : 'change', go);
+  if (ms) el.addEventListener('change', go);
+  return go;
+}
+function note(el, txt) {
+  const n = typeof el === 'string' ? $(el) : el;
+  if (!n) return;
+  n.textContent = txt; clearTimeout(n._t); n._t = setTimeout(() => { n.textContent = ''; }, 3000);
+}
 
 const numField = ({ id, value, min = 512, step = 512, label = '' }) => `<div class="num"><input type="number" id="${id}" value="${value}" min="${min}" step="${step}" aria-label="${esc(label)}"><div class="spin"><button type="button" data-dir="1" aria-label="Increase" tabindex="-1">▲</button><button type="button" data-dir="-1" aria-label="Decrease" tabindex="-1">▼</button></div></div>`;
 addEventListener('click', e => {
@@ -236,6 +298,7 @@ $('#settingsBtn').onclick = guard(async () => {
     <label>server address shown at the top (your permanent tunnel URL)</label><input type="text" id="sAddr" value="${esc(s.public_address)}" placeholder="myserver.com">
     <label>servers folder</label><input type="text" id="sRoot" value="${esc(s.root)}">
     <label>default memory per server (MB)</label>${numField({ id: 'sRam', value: s.default_ram, step: 1024, label: 'default memory per server in MB' })}
+    <label class="check"><input type="checkbox" id="sConfirm" ${s.confirm_dialogs !== false ? 'checked' : ''}><span>Ask before deleting or killing something (confirmation boxes)</span></label>
     <label>curseforge API key ${s.curseforge_key_set ? '(saved, type to replace)' : ''}</label><input type="password" id="sCf" placeholder="from console.curseforge.com">
     <label>extra java path (optional, installed versions are found automatically)</label><input type="text" id="sJava" value="${esc(s.java === 'java' ? '' : s.java)}" placeholder="/opt/java/bin/java">
     <label>website icon</label>
@@ -254,7 +317,8 @@ $('#settingsBtn').onclick = guard(async () => {
       <span class="state" style="margin-left:8px">use this if other devices cannot connect.</span>
     </div>
     <p class="muted" style="font-size:12px;margin:14px 0 0">settings are stored in ${esc(s.config_dir)}</p>
-    <div class="actions"><button class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" id="sSave">Save</button></div>`);
+    <p class="state" id="sNote" style="margin:10px 0 0">Changes save by themselves.</p>
+    <div class="actions"><button class="btn primary" onclick="closeDialog()">Close</button></div>`);
   guard(async () => {
     const net = await api('/network');
     const list = net.urls || [];
@@ -268,10 +332,21 @@ $('#settingsBtn').onclick = guard(async () => {
       });
     }
   })();
-  $('#sSave').onclick = guard(async () => {
-    await api('/settings', { method: 'POST', body: { public_address: $('#sAddr').value.trim(), root: $('#sRoot').value, default_ram: +$('#sRam').value, java: $('#sJava').value.trim(), curseforge_key: $('#sCf').value } });
-    closeDialog(); toast('Settings saved'); loadAddress(); route();
+  const saveSettings = guard(async thenRoute => {
+    await api('/settings', { method: 'POST', body: {
+      public_address: $('#sAddr').value.trim(), root: $('#sRoot').value, default_ram: +$('#sRam').value,
+      java: $('#sJava').value.trim(), curseforge_key: $('#sCf').value, confirm_dialogs: $('#sConfirm').checked } });
+    PREFS.confirm = $('#sConfirm').checked;
+    note('#sNote', 'Saved');
+    loadAddress();
+    if (thenRoute) route();
   });
+  autosave($('#sAddr'), () => saveSettings(false));
+  autosave($('#sRoot'), () => saveSettings(true));
+  autosave($('#sJava'), () => saveSettings(false));
+  autosave($('#sCf'), () => saveSettings(false));
+  autosave($('#sRam'), () => saveSettings(false), 800);
+  autosave($('#sConfirm'), () => saveSettings(false));
   const drawFavicon = on => {
     setFavicon(on);
     $('#fName').textContent = on ? 'Custom favicon set' : 'Default icon';
@@ -366,10 +441,10 @@ async function listView() {
   await load(); every(load, 5000);
 }
 
-const TABS = [['info','Info'],['console','Console'],['mods','Mods'],['logs','Logs'],['properties','Server properties']];
+const TABS = [['info','Info'],['console','Console'],['whitelist','Whitelist'],['playerdata','Player data'],['mods','Mods'],['logs','Logs'],['properties','Server properties']];
 
 async function serverView(name, tab) {
-  const n = encodeURIComponent(name), main = $('#main'), wide = tab === 'mods' || tab === 'logs';
+  const n = encodeURIComponent(name), main = $('#main'), wide = tab === 'mods' || tab === 'logs' || tab === 'whitelist' || tab === 'playerdata';
   main.classList.toggle('wide', wide);
   document.body.classList.toggle('wide-page', wide);
   main.innerHTML = `<div class="head" id="head"></div>
@@ -380,17 +455,34 @@ async function serverView(name, tab) {
     info = await api(`/servers/${n}?brief=1`);
     $('#head').innerHTML = `<button class="btn back" onclick="location.hash='#/'" title="All servers" aria-label="All servers"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button>
       ${info.icon ? `<img class="icon" src="/api/servers/${n}/icon?t=${info.icon_t}" alt="">` : ''}
-      <div class="grow"><h1>${esc(info.name)}</h1><div class="state"><span class="dot ${info.running ? 'on' : ''}"></span>${info.running ? 'Running' : 'Stopped'} · ${esc(loaderName(info.loader))} ${esc(info.version)}</div></div>
+      <div class="grow"><div class="namerow"><h1>${esc(info.name)}</h1><button class="ren" id="renBtn" title="Rename the server folder" aria-label="Rename the server folder"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></div><div class="state"><span class="dot ${info.running ? 'on' : ''}"></span>${info.running ? 'Running' : 'Stopped'} · ${esc(loaderName(info.loader))} ${esc(info.version)}</div></div>
       ${info.running ? `<button class="btn" data-a="restart">Restart</button><button class="btn" data-a="stop">Stop</button><button class="btn danger" data-a="kill">Force kill</button>`
                      : `<button class="btn primary" data-a="start">Start server</button>`}`;
+    const rb = $('#renBtn');
+    if (rb) rb.onclick = () => {
+      openDialog(`<h2>Rename server</h2>
+        <p class="muted" style="margin:0;font-size:14px">This changes the server folder name. Stop the server before you rename it.</p>
+        <label>New name</label><input type="text" id="renName" value="${esc(info.name)}" maxlength="48" spellcheck="false" autocomplete="off">
+        <div class="actions"><button class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" id="renOk">Rename</button></div>`);
+      const inp = $('#renName'); inp.focus(); inp.select();
+      const go = guard(async () => {
+        const v = inp.value.trim();
+        if (!v || v === info.name) return closeDialog();
+        await api(`/servers/${n}/rename`, { method: 'POST', body: { name: v } });
+        closeDialog(); toast('Server renamed');
+        location.hash = '#/s/' + encodeURIComponent(v) + '/info';
+      });
+      $('#renOk').onclick = go;
+      inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+    };
     $('#head').querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
-      if (b.dataset.a === 'kill' && !confirm('Force kill can lose unsaved world data. Continue?')) return;
+      if (b.dataset.a === 'kill' && !ask('Force kill can lose unsaved world data. Continue?')) return;
       await api(`/servers/${n}/${b.dataset.a}`, { method: 'POST' }); toast(b.dataset.a + ' sent'); setTimeout(head, 800);
     }));
   });
   await head(); every(head, 3000);
   const body = $('#tab');
-  ({ info: infoTab, console: consoleTab, mods: modsTab, logs: logsTab, properties: propsTab }[tab] || infoTab)(name, n, body, () => info);
+  ({ info: infoTab, console: consoleTab, whitelist: whitelistTab, playerdata: playerDataTab, mods: modsTab, logs: logsTab, properties: propsTab }[tab] || infoTab)(name, n, body, () => info);
 }
 
 const MC_COLORS = {'0':['#000000','Black'],'1':['#0000aa','Dark blue'],'2':['#00aa00','Dark green'],'3':['#00aaaa','Dark aqua'],'4':['#aa0000','Dark red'],'5':['#aa00aa','Purple'],'6':['#ffaa00','Gold'],'7':['#aaaaaa','Gray'],
@@ -428,18 +520,21 @@ async function infoTab(name, n, body) {
   body.innerHTML = `<div class="blocks">
     ${s.eula ? '' : `<div class="card wide"><div class="k">The Minecraft EULA has not been accepted, so this server won't start.</div><button class="btn primary" id="eula">Accept Minecraft EULA</button></div>`}
     ${blk('Status', `<span id="st"></span>`)}
-    <div class="card"><div class="k">Minecraft version <span class="muted" style="font-size:11px">(editable)</span></div>
-      <div class="inline"><input type="text" id="verIn" value="${esc(s.version === 'unknown' ? '' : s.version)}" placeholder="1.21.4" spellcheck="false"><button class="btn small" id="verSave">Save</button></div></div>
+    <div class="card"><div class="k">Minecraft version <span class="muted" style="font-size:11px">(saves by itself)</span></div>
+      <input type="text" id="verIn" value="${esc(s.version === 'unknown' ? '' : s.version)}" placeholder="1.21.4" spellcheck="false"><div class="state" id="verNote" style="min-height:18px"></div></div>
     ${blk('Loader', esc(loaderName(s.loader)))}
-    <div class="card"><div class="k">Loader version ${s.loader === 'vanilla' || s.loader === 'empty' ? '' : '<span class="muted" style="font-size:11px">(editable)</span>'}</div>
-      ${s.loader === 'vanilla' || s.loader === 'empty' ? '<div class="v sm muted">None</div>' : `<div class="inline"><input type="text" id="lvIn" value="${esc(s.loader_version || '')}" placeholder="0.16.9" spellcheck="false"><button class="btn small" id="lvSave">Save</button></div>`}</div>
+    <div class="card"><div class="k">Loader version ${s.loader === 'vanilla' || s.loader === 'empty' ? '' : '<span class="muted" style="font-size:11px">(saves by itself)</span>'}</div>
+      ${s.loader === 'vanilla' || s.loader === 'empty' ? '<div class="v sm muted">None</div>' : `<input type="text" id="lvIn" value="${esc(s.loader_version || '')}" placeholder="0.16.9" spellcheck="false"><div class="state" id="lvNote" style="min-height:18px"></div>`}</div>
     ${blk('Java', j.required ? 'Java ' + j.required : '<span class="muted">Unknown</span>', javaNote)}
     ${blk('Port', esc(s.port))}
     ${lanAddr ? `<div class="card"><div class="k">Connect from another PC</div><div class="v sm"><code>${esc(lanAddr)}</code></div><button class="btn small" id="addrCopy" style="margin-top:8px">Copy address</button></div>` : ''}
     ${loopback ? `<div class="card wide"><div class="k">LAN connection</div><div class="state err"><code>server-ip</code> is set to ${esc(serverIp)}, so only this PC can connect. Clear it in Server properties to allow other PCs.</div></div>` : ''}
     ${blk(isPlugin(s.loader) ? 'Plugins' : 'Mods', s.loader === 'vanilla' ? '<span class="muted">None</span>' : s.mods)}
     ${blk('Disk used', fmtSize(s.size))}
-    <div class="card"><div class="k">Memory (MB)</div><div class="inline">${numField({ id: 'ram', value: s.ram, step: 512, label: 'Memory in MB' })}<button class="btn" id="ramSave">Save</button></div></div>
+    <div class="card"><div class="k">Memory used / allocated</div><div class="v" id="memV">…</div><div class="bar"><i id="memBar" style="width:0%;background:linear-gradient(90deg,#4bd07a,#8be96f)"></i></div><div class="state" id="memN" style="min-height:18px"></div></div>
+    <div class="card"><div class="k">System CPU</div><div class="v" id="cpuV">…</div><div class="bar"><i id="cpuBar" style="width:0%;background:linear-gradient(90deg,#e8a52f,#ffd76a)"></i></div><div class="state" id="cpuN" style="min-height:18px"></div></div>
+    <div class="card"><div class="k">Server TPS</div><div class="v" id="tpsV">…</div><div class="state" id="tpsN" style="min-height:18px"></div></div>
+    <div class="card"><div class="k">Memory limit (MB)</div>${numField({ id: 'ram', value: s.ram, step: 512, label: 'Memory in MB' })}<div class="state" id="ramNote" style="min-height:18px"></div></div>
     <div class="card"><div class="k">Server icon (Saved as 64×64 PNG)</div><div class="iconrow">
       ${s.icon ? `<img class="icon" id="iconPrev" src="/api/servers/${n}/icon?t=${s.icon_t}" alt="">` : `<div class="icon" id="iconPrev">${esc(s.name[0].toUpperCase())}</div>`}
       <div><button class="btn small" id="iconPick">Change</button> ${s.icon ? '<button class="btn small danger" id="iconDel">Remove</button>' : ''}
@@ -454,26 +549,66 @@ async function infoTab(name, n, body) {
       </div>
       <textarea id="motd" rows="2" spellcheck="false">${esc(s.motd)}</textarea>
       <div class="preview" id="motdPrev"></div>
-      <div class="actions" style="margin-top:12px"><span class="state" style="align-self:center;margin-right:auto">Two lines at most. Type codes like &amp;6 or use the buttons. Use &amp;&amp; for a real &amp;.</span><button class="btn primary" id="motdSave">Save MOTD</button></div>
+      <div class="actions" style="margin-top:12px"><span class="state" style="align-self:center;margin-right:auto">Two lines at most. Type codes like &amp;6 or use the buttons. Use &amp;&amp; for a real &amp;. Saves by itself.</span><span class="state" id="motdNote"></span></div>
     </div>
     <div class="card wide danger-zone"><div class="k">Delete server</div>
       <p class="muted" style="font-size:14px;margin:0 0 12px">Deletes the folder <code>${esc(name)}</code> and everything in it, including worlds, mods and logs.</p>
       <button class="btn danger" id="delSrv">Delete server folder</button></div></div>`;
-  const stLine = () => api(`/servers/${n}?brief=1`).then(i => { const e = $('#st'); if (e) e.textContent = i.running ? 'Running' + (i.uptime != null ? ' · ' + fmtUp(i.uptime) : '') : 'Stopped'; });
+  const stLine = () => api(`/servers/${n}?brief=1`).then(i => {
+    const e = $('#st'); if (e) e.textContent = i.running ? 'Running' + (i.uptime != null ? ' · ' + fmtUp(i.uptime) : '') : 'Stopped';
+    const tv = $('#tpsV'), tn = $('#tpsN');
+    if (!tv) return;
+    const tps = +i.tps || 0;
+    tv.textContent = tps ? tps.toFixed(1) : '—';
+    if (tn) tn.textContent = tps ? (tps >= 19.5 ? 'Running at full speed' : 'The server is behind schedule') : (i.running ? 'This server type does not report TPS' : 'Server is stopped');
+  });
   guard(stLine)(); every(stLine, 3000);
+  const sysLine = guard(async () => {
+    const sys = await api('/system');
+    if (!body.isConnected) return;
+    const mine = (sys.servers || []).find(x => x.name === name);
+    const mv = $('#memV'), mb = $('#memBar'), mn = $('#memN');
+    if (mv) {
+      if (mine && mine.used) {
+        const pct = Math.round((mine.used / Math.max(1, mine.allocated)) * 100);
+        mv.textContent = fmtSize(mine.used * 1048576) + ' of ' + fmtSize(mine.allocated * 1048576);
+        mb.style.width = Math.min(100, pct) + '%';
+        mn.textContent = pct + '% of the memory limit is in use';
+      } else if (mine) {
+        mv.textContent = '0 of ' + fmtSize(mine.allocated * 1048576);
+        mb.style.width = '0%';
+        mn.textContent = 'The server is starting, or it does not report memory use';
+      } else {
+        mv.textContent = 'Not running';
+        mb.style.width = '0%';
+        mn.textContent = 'Start the server to see memory use';
+      }
+    }
+    const cv = $('#cpuV'), cb = $('#cpuBar'), cn = $('#cpuN');
+    if (cv) {
+      const pct = Math.round(sys.cpu || 0);
+      cv.textContent = pct + '%';
+      cb.style.width = pct + '%';
+      cn.textContent = (sys.cpus || 1) + ' cores · ' + fmtSize((sys.available || 0) * 1048576) + ' RAM free of ' + fmtSize((sys.total || 0) * 1048576);
+    }
+  });
+  sysLine(); every(sysLine, 3000);
   const addrCopy = $('#addrCopy');
   if (addrCopy) addrCopy.onclick = () => navigator.clipboard?.writeText(lanAddr).then(() => toast('Address copied'));
 
-  $('#ramSave').onclick = guard(async () => { await api(`/servers/${n}/meta`, { method: 'POST', body: { ram: +$('#ram').value } }); toast('Memory saved. Restart the server to apply it.'); });
-
-  $('#verSave').onclick = guard(async () => {
-    const v = $('#verIn').value.trim(); if (!v) throw new Error('Enter a Minecraft version');
-    await api(`/servers/${n}/meta`, { method: 'POST', body: { version: v } }); toast('Minecraft version saved'); infoTab(name, n, body);
-  });
-  const lvSave = $('#lvSave');
-  if (lvSave) lvSave.onclick = guard(async () => {
-    await api(`/servers/${n}/meta`, { method: 'POST', body: { loader_version: $('#lvIn').value.trim() } }); toast('Loader version saved'); infoTab(name, n, body);
-  });
+  autosave($('#ram'), guard(async () => {
+    await api(`/servers/${n}/meta`, { method: 'POST', body: { ram: +$('#ram').value } });
+    note('#ramNote', 'Saved. Restart the server to apply it.');
+  }), 800);
+  autosave($('#verIn'), guard(async () => {
+    const v = $('#verIn').value.trim(); if (!v) return;
+    await api(`/servers/${n}/meta`, { method: 'POST', body: { version: v } });
+    note('#verNote', 'Saved');
+  }));
+  autosave($('#lvIn'), guard(async () => {
+    await api(`/servers/${n}/meta`, { method: 'POST', body: { loader_version: $('#lvIn').value.trim() } });
+    note('#lvNote', 'Saved');
+  }));
 
   $('#delSrv').onclick = () => {
     openDialog(`<h2>Delete “${esc(name)}”?</h2>
@@ -511,23 +646,387 @@ async function infoTab(name, n, body) {
     ta.value = ta.value.slice(0, a) + b.dataset.c + ta.value.slice(z); ta.focus(); ta.selectionStart = ta.selectionEnd = a + 2; prev();
   };
   ta.oninput = prev; prev();
-  $('#motdSave').onclick = guard(async () => { const r = await api(`/servers/${n}/motd`, { method: 'POST', body: { motd: ta.value } }); toast(r.note || 'MOTD saved'); });
+  autosave(ta, guard(async () => {
+    const r = await api(`/servers/${n}/motd`, { method: 'POST', body: { motd: ta.value } });
+    note('#motdNote', r.note ? 'Saved. ' + r.note : 'Saved');
+  }), 900);
+}
+
+const ANSI_COLORS = {30:'#4a4a4a',31:'#ff6b6b',32:'#63d97b',33:'#ffd76a',34:'#7d9bff',35:'#ff86e0',36:'#5fe0e0',37:'#eeeeee',
+  90:'#8b8b8b',91:'#ff8c84',92:'#8be96f',93:'#ffe08a',94:'#9bb0ff',95:'#ffa6ea',96:'#8fecec',97:'#ffffff'};
+function fmtLine(raw) {
+  const s = esc(raw);
+  let color = '', bold = false, out = '', cur = '', has = false;
+  const flush = () => {
+    if (!cur) return;
+    const st = (color ? 'color:' + color : '') + (bold ? (color ? ';' : '') + 'font-weight:700' : '');
+    out += st ? `<span style="${st}">${cur}</span>` : cur;
+    cur = '';
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\x1b') {
+      const m = /^\x1b\[([0-9;]*)m/.exec(s.slice(i));
+      if (m) {
+        flush(); has = true;
+        for (const p of m[1].split(';')) {
+          const v = +p;
+          if (ANSI_COLORS[v]) color = ANSI_COLORS[v];
+          else if (v === 0 || p === '') { color = ''; bold = false; }
+          else if (v === 1) bold = true;
+          else if (v === 22) bold = false;
+        }
+        i += m[0].length - 1; continue;
+      }
+    }
+    if (c === '\u00a7' && /[0-9a-fk-or]/i.test(s[i + 1] || '')) {
+      const k = s[i + 1].toLowerCase(); flush(); has = true;
+      if (MC_COLORS[k]) { color = MC_COLORS[k][0]; bold = false; }
+      else if (k === 'r') { color = ''; bold = false; }
+      else if (k === 'l') bold = true;
+      i++; continue;
+    }
+    cur += c;
+  }
+  flush();
+  if (!has) {
+    if (/\/ERROR]|SEVERE|Exception|Failed to/.test(raw)) return `<span class="cl-e">${out}</span>`;
+    if (/\/WARN]/.test(raw)) return `<span class="cl-w">${out}</span>`;
+    if (/\[manager\]/.test(raw)) return `<span class="cl-m">${out}</span>`;
+    if (/Done \(|Starting minecraft|For help, type/.test(raw)) return `<span class="cl-i">${out}</span>`;
+  }
+  return out;
 }
 
 async function consoleTab(name, n, body) {
-  body.innerHTML = `<div class="card"><pre class="con" id="con"></pre><div class="inline"><input type="text" id="cmd" placeholder="Type a command, e.g. say hello, op Steve, whitelist add Alex" autocomplete="off"><button class="btn primary" id="send">Send</button></div></div>`;
-  let since = 0; const con = $('#con');
+  body.innerHTML = `<div class="card"><pre class="con" id="con"></pre>
+    <div class="inline"><input type="text" id="cmd" placeholder="Type a command, e.g. say hello, op Steve" autocomplete="off" spellcheck="false">
+      <button class="btn primary" id="send">Send</button></div></div>`;
+  let since = 0, buf = [], rawText = '';
+  const con = $('#con');
+  const paint = () => { con.innerHTML = buf.map(fmtLine).join('\n'); };
   const poll = async () => {
     const r = await api(`/servers/${n}/console?since=${since}`);
-    if (r.raw) { con.textContent = r.lines[0] || 'no output yet. start the server to see its console here.'; return; }
+    if (!body.isConnected) return;
+    if (r.raw) {
+      const t = r.lines[0] || 'no output yet. start the server to see its console here.';
+      if (t === rawText) return;
+      rawText = t; buf = t.split('\n').slice(-600);
+      paint(); con.scrollTop = con.scrollHeight;
+      return;
+    }
+    if (!r.lines.length) return;
     const atEnd = con.scrollHeight - con.scrollTop - con.clientHeight < 40;
-    if (r.lines.length) con.textContent += r.lines.join('\n') + '\n';
-    since = r.next; if (atEnd) con.scrollTop = con.scrollHeight;
+    buf.push(...r.lines);
+    if (buf.length > 2000) buf = buf.slice(-2000);
+    since = r.next;
+    paint();
+    if (atEnd) con.scrollTop = con.scrollHeight;
   };
-  const send = guard(async () => { const c = $('#cmd').value.trim(); if (!c) return; await api(`/servers/${n}/command`, { method: 'POST', body: { cmd: c } }); $('#cmd').value = ''; });
+  const send = guard(async () => {
+    const c = $('#cmd').value.trim(); if (!c) return;
+    await api(`/servers/${n}/command`, { method: 'POST', body: { cmd: c } });
+    $('#cmd').value = '';
+  });
   $('#send').onclick = send;
   $('#cmd').onkeydown = e => { if (e.key === 'Enter') send(); };
   await guard(poll)(); con.scrollTop = con.scrollHeight; every(poll, 1000);
+}
+
+async function whitelistTab(name, n, body) {
+  body.innerHTML = `<div class="split">
+    <div class="card"><h3>Whitelist</h3>
+      <div class="k">Status</div>
+      <div class="v sm" id="wlState">…</div>
+      <div class="state" id="wlMode" style="margin-top:8px"></div>
+      <button class="btn" id="wlToggle" style="margin-top:12px" disabled>…</button>
+      <label>Add a player</label>
+      <div class="inline"><input type="text" id="wlName" placeholder="Player name" maxlength="16" spellcheck="false" autocomplete="off"><button class="btn primary" id="wlAdd">Add player</button></div>
+      <p class="state" id="wlNote" style="margin:12px 0 0"></p>
+    </div>
+    <div class="card"><h3>Players <span class="muted" id="wlCount" style="font-weight:400"></span></h3>
+      <div class="list scroll" id="wl"></div></div>
+  </div>`;
+  let d = null;
+  const refresh = guard(async () => {
+    d = await api(`/servers/${n}/whitelist`);
+    if (!body.isConnected) return;
+    const st = $('#wlState');
+    st.textContent = d.enabled ? 'On. Only whitelisted players can join.' : 'Off. Anyone can join right now.';
+    st.style.color = d.enabled ? 'var(--ok)' : 'var(--bad)';
+    $('#wlMode').textContent = d.online_mode
+      ? 'Online mode: players are checked with Mojang, so their real UUIDs are used.'
+      : 'Offline mode: players are identified by name, so offline UUIDs are generated for them.';
+    const tg = $('#wlToggle'); tg.disabled = false; tg.textContent = d.enabled ? 'Turn whitelist off' : 'Turn whitelist on';
+    $('#wlNote').textContent = d.running
+      ? 'The server is running, so changes are sent to its console and apply immediately.'
+      : 'The server is stopped, so whitelist.json is edited directly.';
+    const items = [...d.items].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    $('#wlCount').textContent = items.length ? '(' + items.length + ')' : '';
+    $('#wl').innerHTML = items.length ? items.map((p, i) => `<div class="item"><div class="icon" style="width:34px;height:34px;border-radius:9px;font-size:15px">${esc((p.name[0] || '?').toUpperCase())}</div>
+      <div class="txt"><div class="nm">${esc(p.name)}</div><div class="state" title="${esc(p.uuid)}">${esc(p.offline ? 'offline uuid' : p.uuid)}</div></div>
+      <button class="btn small danger" data-r="${i}">Remove</button></div>`).join('')
+      : '<p class="muted">Nobody is whitelisted yet. Add a player on the left.</p>';
+    $('#wl').querySelectorAll('[data-r]').forEach(b => b.onclick = guard(async () => {
+      const p = items[+b.dataset.r];
+      if (!ask('Remove ' + p.name + ' from the whitelist?')) return;
+      const r = await api(`/servers/${n}/whitelist/remove`, { method: 'POST', body: { name: p.name } });
+      toast('Removed ' + p.name);
+      if (r.live) setTimeout(guard(refresh), 1200); else refresh();
+    }));
+  });
+  await refresh();
+  const add = guard(async () => {
+    const v = $('#wlName').value.trim(); if (!v) return;
+    const b = $('#wlAdd'); b.disabled = true; b.textContent = 'Adding…';
+    try {
+      const r = await api(`/servers/${n}/whitelist/add`, { method: 'POST', body: { name: v } });
+      $('#wlName').value = '';
+      toast(r.already ? (r.name || v) + ' is already whitelisted' : 'Added ' + (r.name || v));
+      if (r.live) setTimeout(guard(refresh), 1200); else refresh();
+    } finally { b.disabled = false; b.textContent = 'Add player'; }
+  });
+  $('#wlAdd').onclick = add;
+  $('#wlName').onkeydown = e => { if (e.key === 'Enter') add(); };
+  $('#wlToggle').onclick = guard(async () => {
+    const on = !d.enabled;
+    const r = await api(`/servers/${n}/whitelist/enabled`, { method: 'POST', body: { enabled: on } });
+    toast(on ? 'Whitelist turned on' : 'Whitelist turned off');
+    setTimeout(guard(refresh), r.live ? 1200 : 0);
+  });
+}
+
+const GM_LABELS = ['Survival', 'Creative', 'Adventure', 'Spectator'];
+const ITEM_IDS = ['minecraft:diamond_sword','minecraft:netherite_sword','minecraft:iron_sword','minecraft:bow','minecraft:crossbow','minecraft:arrow','minecraft:diamond_pickaxe','minecraft:iron_pickaxe','minecraft:netherite_pickaxe','minecraft:diamond_axe','minecraft:iron_axe','minecraft:shield','minecraft:torch','minecraft:oak_log','minecraft:cobblestone','minecraft:dirt','minecraft:stone','minecraft:oak_planks','minecraft:crafting_table','minecraft:furnace','minecraft:chest','minecraft:ender_chest','minecraft:water_bucket','minecraft:lava_bucket','minecraft:milk_bucket','minecraft:bread','minecraft:cooked_beef','minecraft:golden_apple','minecraft:enchanted_golden_apple','minecraft:potion','minecraft:ender_pearl','minecraft:blaze_rod','minecraft:diamond','minecraft:emerald','minecraft:gold_ingot','minecraft:iron_ingot','minecraft:netherite_ingot','minecraft:redstone','minecraft:coal','minecraft:stick','minecraft:string','minecraft:book','minecraft:diamond_helmet','minecraft:diamond_chestplate','minecraft:diamond_leggings','minecraft:diamond_boots','minecraft:netherite_helmet','minecraft:netherite_chestplate','minecraft:netherite_leggings','minecraft:netherite_boots','minecraft:elytra','minecraft:totem_of_undying','minecraft:shulker_box','minecraft:white_wool','minecraft:obsidian','minecraft:anvil','minecraft:enchanting_table','minecraft:beacon','minecraft:trident','minecraft:experience_bottle'];
+const itemShort = id => String(id || '').replace(/^minecraft:/, '');
+const itemLabel = (id, custom) => custom || itemShort(id).split('_').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+const ITEM_HUES = [['netherite','#4b4046'],['diamond','#2fb8ab'],['emerald','#2caf62'],['golden','#c9a227'],['gold_','#c9a227'],['iron','#8f979e'],['copper','#b2603c'],['lapis','#2c5ed0'],['redstone','#c22b2b'],['amethyst','#8558cf'],['quartz','#d8d2c6'],['wool','#a9a9b2'],['planks','#a4743f'],['log','#a4743f'],['stone','#767677'],['slime','#6fc05a'],['potion','#8a5cd6'],['book','#9a6a3f']];
+function itemHue(id) {
+  const s = itemShort(id);
+  for (const [k, c] of ITEM_HUES) if (s.includes(k)) return c;
+  if (/sword|axe|bow|arrow|trident|shield/.test(s)) return '#5d6fbb';
+  if (/helmet|chestplate|leggings|boots|elytra/.test(s)) return '#7a6a8f';
+  if (/apple|bread|beef|porkchop|potato|carrot|cooked|fish/.test(s)) return '#b5723d';
+  return '#6b6b74';
+}
+const itemTexName = id => String(id || '').replace(/^[a-z0-9_.-]+:/, '');
+function itemTexHtml(id) {
+  const n = itemTexName(id);
+  if (!/^[a-z0-9_.\/-]+$/.test(n)) return '';
+  const urls = [`/textures/item/${n}.png`, `/textures/block/${n}.png`,
+    `/textures/block/${n}_front.png`, `/textures/item/${n}_front.png`,
+    `/textures/block/${n}_side.png`, `/textures/block/${n}_top.png`];
+  return `<img class="tex" alt="" loading="lazy" src="${esc(urls[0])}" data-alt="${esc(urls.slice(1).join(','))}" onload="this.parentNode.querySelector('.g').style.visibility='hidden'" onerror="var a=this.dataset.alt;if(a){var p=a.split(',');this.src=p.shift();this.dataset.alt=p.join(',')}else this.remove()">`;
+}
+function itemGlyph(id) {
+  const w = itemShort(id).split('_').filter(Boolean);
+  if (!w.length) return '?';
+  if (w.length === 1) return w[0].slice(0, 2).toUpperCase();
+  return (w[0][0] + w[w.length - 1][0]).toUpperCase();
+}
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+
+async function playerDataTab(name, n, body) {
+  body.innerHTML = `<div class="split">
+    <div class="card"><div class="titlerow" style="margin-bottom:6px"><h3 style="margin:0">Players <span class="muted" id="pdCount" style="font-weight:400"></span></h3><span style="flex:1"></span><button class="btn small" id="pdReload">Refresh</button></div>
+      <p class="state" id="pdNote" style="margin:0 0 10px"></p>
+      <div class="list scroll" id="pdList"><p class="muted">Loading…</p></div></div>
+    <div class="card"><div class="scroll" id="pdDetail"><p class="muted">Pick a player to see their data.</p></div></div>
+  </div>`;
+  let list = { players: [], running: false }, cur = null, uuid = '', seg = 'inv';
+
+  const face = (u, nm) => `<div class="pface">${u ? `<img src="https://mc-heads.net/avatar/${encodeURIComponent(u)}/48" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${esc(((nm || '?')[0] || '?').toUpperCase())}</span></div>`;
+  const slotHtml = (it, slot, sel) => {
+    if (!it) return `<button class="slot empty" data-sl="${slot}" title="Empty slot"><span class="sidx">${slot}</span></button>`;
+    const tip = itemLabel(it.id, it.name) + ' · ' + it.id + (it.damage ? ' · damage ' + it.damage : '') + (it.ench ? ' · enchanted' : '');
+    return `<button class="slot${sel ? ' sel' : ''}" data-sl="${slot}" title="${esc(tip)}" style="--g:${itemHue(it.id)}"><span class="g">${esc(itemGlyph(it.id))}</span>${itemTexHtml(it.id)}${it.count > 1 ? `<span class="c">${it.count}</span>` : ''}${sel ? '<span class="sidx">sel</span>' : ''}</button>`;
+  };
+  const gridRow = (map, slots, sel) => `<div class="inv-grid">${slots.map(s => slotHtml(map[s], s, s === sel)).join('')}</div>`;
+
+  function collect() {
+    if (!cur || !$('#pdHealth')) return;
+    const v = id => Number($('#' + id).value);
+    cur.health = v('pdHealth'); cur.food = v('pdFood'); cur.saturation = v('pdSat'); cur.xp_level = v('pdXp');
+    cur.pos = { x: v('pdX'), y: v('pdY'), z: v('pdZ') };
+    const gm = $('#pdGm'); if (gm) cur.gamemode = +gm.value;
+  }
+
+  function editSlot(map, slot) {
+    const it = map[slot];
+    openDialog(`<h2>${it ? 'Edit item' : 'Add item'}</h2>
+      <label>Item id</label><input type="text" id="eiId" value="${esc(it ? it.id : '')}" list="eiIds" placeholder="minecraft:diamond_sword" spellcheck="false" autocomplete="off">
+      <datalist id="eiIds">${ITEM_IDS.map(x => `<option value="${x}"></option>`).join('')}</datalist>
+      <div class="inline"><div style="flex:1"><label>Count</label><input type="number" id="eiCount" min="1" max="64" value="${it ? it.count : 1}"></div>
+      <div style="flex:1"><label>Damage (wear)</label><input type="number" id="eiDmg" min="0" value="${it && it.damage ? it.damage : 0}"></div></div>
+      <p class="state" style="margin:10px 0 0">Slot ${slot}. Press Save changes afterwards to write the file.</p>
+      <div class="actions">${it ? '<button class="btn danger" id="eiDel" style="margin-right:auto">Remove item</button>' : ''}<button class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" id="eiOk">Save item</button></div>`);
+    const id = $('#eiId'); id.focus(); id.select();
+    $('#eiOk').onclick = () => {
+      let v = id.value.trim().toLowerCase();
+      if (!v) { toast('Enter an item id', true); return; }
+      if (!v.includes(':')) v = 'minecraft:' + v;
+      if (!/^[a-z0-9_.-]+:[a-z0-9_.\/-]+$/.test(v)) { toast('That does not look like an item id', true); return; }
+      const count = Math.max(1, Math.min(64, Math.round(+$('#eiCount').value || 1)));
+      const damage = Math.max(0, Math.round(+$('#eiDmg').value || 0));
+      map[slot] = { slot, id: v, count, damage, name: it ? it.name : undefined, ench: it ? it.ench : false };
+      closeDialog(); renderDetail(); toast('Item changed. Press Save changes to write it.');
+    };
+    id.onkeydown = e => { if (e.key === 'Enter') $('#eiOk').click(); };
+    const del = $('#eiDel');
+    if (del) del.onclick = () => { delete map[slot]; closeDialog(); renderDetail(); toast('Item removed. Press Save changes to write it.'); };
+  }
+
+  function moveItem(map, from, to) {
+    if (list.running) return toast('Stop the server to edit player data', true);
+    const a = map[from];
+    if (!a || from === to) return;
+    collect();
+    const b = map[to];
+    if (b) { b.slot = from; map[from] = b; } else delete map[from];
+    a.slot = to; map[to] = a;
+    renderDetail();
+    toast('Item moved. Press Save changes to write it.');
+  }
+
+  function renderDetail() {
+    const p = cur, ro = !!list.running, mh = Math.max(1, p.max_health || 20);
+    const hpW = Math.max(0, Math.min(100, (p.health / mh) * 100));
+    const foodW = Math.max(0, Math.min(100, (p.food / 20) * 100));
+    const xpW = Math.max(0, Math.min(100, (p.xp_progress || 0) * 100));
+    const dim = (p.dimension || 'minecraft:overworld').replace('minecraft:', '');
+    const dis = ro ? 'disabled' : '';
+    $('#pdDetail').innerHTML = `
+      <div class="pd-head">
+        ${face(p.uuid, p.name)}
+        <div class="grow" style="min-width:0"><h3 style="margin:0;font-size:17px">${esc(p.name || 'Unknown player')}</h3>
+          <div class="state" title="${esc(p.uuid)}">${esc(dim)}</div></div>
+        <select id="pdGm" style="width:130px;padding:6px 10px" ${dis}>${GM_LABELS.map((g, i) => `<option value="${i}" ${i === (p.gamemode || 0) ? 'selected' : ''}>${g}</option>`).join('')}</select>
+        <button class="btn primary" id="pdSave" ${dis}>Save changes</button>
+      </div>
+      ${ro ? '<div class="pd-warn">The server is running, so this player can only be viewed. Stop the server to change anything.</div>' : ''}
+      <div class="stat-row">
+        <div class="stat"><div class="k">Health</div>
+          <div class="inline" style="align-items:center"><input class="mini" type="number" id="pdHealth" min="0" max="${mh}" step="0.5" value="${p.health}" ${dis}><span class="muted" style="font-size:12px">/ ${mh}</span></div>
+          <div class="bar health"><i style="width:${hpW}%"></i></div></div>
+        <div class="stat"><div class="k">Hunger</div>
+          <div class="inline" style="align-items:center"><input class="mini" type="number" id="pdFood" min="0" max="20" step="1" value="${p.food}" ${dis}><span class="muted" style="font-size:12px">/ 20</span></div>
+          <div class="bar food"><i style="width:${foodW}%"></i></div></div>
+        <div class="stat"><div class="k">Saturation</div>
+          <div class="inline" style="align-items:center"><input class="mini" type="number" id="pdSat" min="0" max="20" step="0.1" value="${(p.saturation || 0).toFixed(1)}" ${dis}></div></div>
+        <div class="stat"><div class="k">XP level</div>
+          <div class="inline" style="align-items:center"><input class="mini" type="number" id="pdXp" min="0" max="21863" step="1" value="${p.xp_level || 0}" ${dis}><span class="muted" style="font-size:12px">${Math.round(xpW)}%</span></div>
+          <div class="bar xp"><i style="width:${xpW}%"></i></div></div>
+      </div>
+      <div class="subcard"><div class="k">Position</div>
+        <div class="inline" style="gap:8px;flex-wrap:wrap">
+          <div><label style="margin-top:0">X</label><input class="mini w" type="number" id="pdX" step="0.5" value="${(+(p.pos && p.pos.x) || 0).toFixed(2)}" ${dis}></div>
+          <div><label style="margin-top:0">Y</label><input class="mini w" type="number" id="pdY" step="0.5" value="${(+(p.pos && p.pos.y) || 0).toFixed(2)}" ${dis}></div>
+          <div><label style="margin-top:0">Z</label><input class="mini w" type="number" id="pdZ" step="0.5" value="${(+(p.pos && p.pos.z) || 0).toFixed(2)}" ${dis}></div>
+        </div></div>
+      <div class="seg" id="pdSeg" style="margin:14px 0 0">
+        <button class="${seg === 'inv' ? 'on' : ''}" data-s="inv">Inventory</button><button class="${seg === 'ender' ? 'on' : ''}" data-s="ender">Ender chest</button>
+      </div>
+      <div id="pdInv"></div>`;
+
+    const drawInv = () => {
+      const map = seg === 'ender' ? cur.ender : cur.inv;
+      let html;
+      if (seg === 'ender') {
+        html = `<div class="inv"><div><div class="k">Ender chest · 27 slots</div>${gridRow(map, range(0, 26), -999)}</div></div>`;
+      } else {
+        const armor = [['Helmet', 103], ['Chestplate', 102], ['Leggings', 101], ['Boots', 100]];
+        html = `<div class="inv">
+          <div><div class="k">Inventory</div>${gridRow(map, range(9, 35), cur.selected)}<div style="height:10px"></div>${gridRow(map, range(0, 8), cur.selected)}</div>
+          <div><div class="k">Armor</div><div class="inv-col">${armor.map(([lbl, s]) => `<div style="display:flex;align-items:center;gap:8px"><span class="state" style="width:70px">${lbl}</span>${slotHtml(map[s], s, false)}</div>`).join('')}</div>
+            <div class="k" style="margin-top:10px">Off hand</div>${slotHtml(map[-106], -106, false)}</div>
+        </div>`;
+      }
+      const host = $('#pdInv'); if (!host) return;
+      host.innerHTML = html;
+      let dragFrom = null, dragEnded = 0;
+      host.querySelectorAll('[data-sl]').forEach(b => {
+        const s = +b.dataset.sl;
+        b.onclick = () => {
+          if (Date.now() - dragEnded < 400) return;
+          if (list.running) return toast('Stop the server to edit player data', true);
+          collect();
+          editSlot(seg === 'ender' ? cur.ender : cur.inv, s);
+        };
+        b.ondragover = e => {
+          if (dragFrom === null || dragFrom === s) return;
+          e.preventDefault(); e.dataTransfer.dropEffect = 'move'; b.classList.add('over');
+        };
+        b.ondragleave = () => b.classList.remove('over');
+        b.ondrop = e => {
+          e.preventDefault();
+          const from = dragFrom; dragFrom = null; b.classList.remove('over');
+          if (from === null || from === s) return;
+          moveItem(map, from, s);
+        };
+        if (!map[s]) return;
+        b.draggable = true;
+        b.ondragstart = e => {
+          if (list.running) { e.preventDefault(); return; }
+          dragFrom = s;
+          e.dataTransfer.setData('text/plain', String(s));
+          e.dataTransfer.effectAllowed = 'move';
+          b.classList.add('drag');
+        };
+        b.ondragend = () => {
+          dragFrom = null; dragEnded = Date.now();
+          host.querySelectorAll('.drag,.over').forEach(x => x.classList.remove('drag', 'over'));
+        };
+      });
+    };
+
+    $('#pdSeg').querySelectorAll('button').forEach(b => b.onclick = () => { collect(); seg = b.dataset.s; renderDetail(); });
+    const saveBtn = $('#pdSave');
+    if (saveBtn) saveBtn.onclick = guard(async () => {
+      collect();
+      const nums = [cur.health, cur.food, cur.saturation, cur.xp_level, cur.pos.x, cur.pos.y, cur.pos.z];
+      if (!nums.every(Number.isFinite)) throw new Error('please enter a number in every field');
+      const pack = map => Object.values(map).map(it => ({ slot: it.slot, id: it.id, count: it.count, damage: it.damage || 0 }));
+      await api(`/servers/${n}/players/${encodeURIComponent(cur.uuid)}`, { method: 'POST', body: {
+        health: cur.health, food: cur.food, saturation: cur.saturation, xp_level: cur.xp_level,
+        pos: cur.pos, gamemode: cur.gamemode, inventory: pack(cur.inv), ender: pack(cur.ender) } });
+      toast('Player data saved');
+      await loadPlayer();
+      load();
+    });
+    drawInv();
+  }
+
+  const loadPlayer = guard(async () => {
+    cur = await api(`/servers/${n}/players/${encodeURIComponent(uuid)}`);
+    const inv = cur.inventory || [], ender = cur.ender || [];
+    cur.inv = {}; inv.forEach(it => { cur.inv[it.slot] = it; });
+    cur.ender = {}; ender.forEach(it => { cur.ender[it.slot] = it; });
+    if (!body.isConnected) return;
+    renderDetail();
+  });
+
+  const load = guard(async () => {
+    list = await api(`/servers/${n}/players`);
+    if (!body.isConnected) return;
+    $('#pdNote').textContent = list.running
+      ? 'The server is running. Player data is read-only until you stop it.'
+      : 'The server is stopped, so edits are written straight into the world save.';
+    const ps = [...list.players].sort((a, b) => (a.name || a.uuid).localeCompare(b.name || b.uuid, undefined, { sensitivity: 'base' }));
+    $('#pdCount').textContent = ps.length ? '(' + ps.length + ')' : '';
+    $('#pdList').innerHTML = ps.length ? ps.map(p => `<div class="item pick${p.uuid === uuid ? ' on' : ''}" data-u="${esc(p.uuid)}">${face(p.uuid, p.name)}
+      <div class="txt"><div class="nm">${esc(p.name || 'Unknown player')}</div>
+        <div class="state">${GM_LABELS[p.gamemode] || 'Survival'} · ${Math.round(p.health)} hp · ${Math.round(p.food)} food</div></div></div>`).join('')
+      : '<p class="muted">No player data yet. It appears here after someone joins this server.</p>';
+    $('#pdList').querySelectorAll('[data-u]').forEach(el => el.onclick = () => {
+      if (uuid === el.dataset.u) return;
+      uuid = el.dataset.u;
+      $('#pdList').querySelectorAll('.pick').forEach(x => x.classList.toggle('on', x === el));
+      loadPlayer();
+    });
+  });
+
+  $('#pdReload').onclick = () => { load(); if (uuid) loadPlayer(); };
+  await load();
 }
 
 async function modsTab(name, n, body, getInfo) {
@@ -547,7 +1046,7 @@ async function modsTab(name, n, body, getInfo) {
     $('#inst').innerHTML = d.items.length ? d.items.map(m => `<div class="item"><span class="nm ${m.enabled ? '' : 'off'}" title="${esc(m.file)}">${esc(m.file.replace(/\.disabled$/, ''))}</span><span class="muted">${fmtSize(m.size)}</span>
       <button class="btn small" data-t="${esc(m.file)}">${m.enabled ? 'Disable' : 'Enable'}</button><button class="btn small danger" data-d="${esc(m.file)}">Delete</button></div>`).join('') : `<p class="muted">Nothing installed yet. Search on the right.</p>`;
     $('#inst').querySelectorAll('[data-t]').forEach(b => b.onclick = guard(async () => { await api(`/servers/${n}/mods/toggle`, { method: 'POST', body: { file: b.dataset.t } }); loadInst(); }));
-    $('#inst').querySelectorAll('[data-d]').forEach(b => b.onclick = guard(async () => { if (!confirm('Delete ' + b.dataset.d + '?')) return; await api(`/servers/${n}/mods/delete`, { method: 'POST', body: { file: b.dataset.d } }); loadInst(); }));
+    $('#inst').querySelectorAll('[data-d]').forEach(b => b.onclick = guard(async () => { if (!ask('Delete ' + b.dataset.d + '?')) return; await api(`/servers/${n}/mods/delete`, { method: 'POST', body: { file: b.dataset.d } }); loadInst(); }));
   });
   const search = guard(async () => {
     const res = $('#res'); res.innerHTML = '<p class="muted">searching…</p>';
@@ -567,31 +1066,83 @@ async function modsTab(name, n, body, getInfo) {
 }
 
 async function logsTab(name, n, body) {
-  body.innerHTML = `<div class="split"><div class="card"><h3>Files</h3><div class="list scroll" id="files"></div></div>
+  body.innerHTML = `<div class="split">
+    <div class="card"><div class="titlerow" style="margin-bottom:6px"><h3 style="margin:0">Files</h3><span style="flex:1"></span><button class="btn small danger" id="lAll">Delete all</button></div>
+      <div class="list scroll" id="files"></div></div>
     <div class="card"><h3 id="lt">Pick a log</h3><pre class="con scroll" id="lv"></pre></div></div>`;
-  const files = await api(`/servers/${n}/logs`);
-  if (!body.isConnected) return;
-  $('#files').innerHTML = files.length ? files.map((f, i) => `<div class="item"><a href="#" class="nm" data-i="${i}">${esc(f.file)}</a><span class="muted">${fmtSize(f.size)}</span></div>`).join('') : '<p class="muted">No logs yet. They appear after the first start.</p>';
-  $('#files').querySelectorAll('a').forEach(a => a.onclick = guard(async e => {
-    e.preventDefault(); const f = files[a.dataset.i];
+  const open = guard(async f => {
     const r = await api(`/servers/${n}/log?dir=${f.dir}&file=${encodeURIComponent(f.file)}`);
-    $('#lt').textContent = f.dir + '/' + f.file; const v = $('#lv'); v.textContent = r.text; v.scrollTop = v.scrollHeight;
-  }));
-  if (files.length) $('#files a').click();
+    $('#lt').textContent = f.dir + '/' + f.file;
+    const v = $('#lv'); v.textContent = r.text; v.scrollTop = v.scrollHeight;
+  });
+  const load = guard(async () => {
+    const files = await api(`/servers/${n}/logs`);
+    if (!body.isConnected) return;
+    $('#lAll').disabled = !files.length;
+    $('#files').innerHTML = files.length ? files.map((f, i) => `<div class="item"><a href="#" class="nm" data-i="${i}">${esc(f.file)}</a><span class="muted">${fmtSize(f.size)}</span><button class="btn small danger" data-d="${i}" title="Delete this log">Delete</button></div>`).join('')
+      : '<p class="muted">No logs yet. They appear after the first start.</p>';
+    $('#files').querySelectorAll('a').forEach(a => a.onclick = e => { e.preventDefault(); open(files[+a.dataset.i]); });
+    $('#files').querySelectorAll('[data-d]').forEach(b => b.onclick = guard(async () => {
+      const f = files[+b.dataset.d];
+      if (!ask('Delete ' + f.file + '?')) return;
+      await api(`/servers/${n}/log?dir=${f.dir}&file=${encodeURIComponent(f.file)}`, { method: 'DELETE' });
+      toast('Deleted ' + f.file);
+      await load();
+    }));
+    if (files.length) open(files[0]);
+    else { $('#lt').textContent = 'Pick a log'; $('#lv').textContent = ''; }
+  });
+  $('#lAll').onclick = guard(async () => {
+    if (!ask('Delete all logs of this server?')) return;
+    const r = await api(`/servers/${n}/logs`, { method: 'DELETE' });
+    toast('Deleted ' + r.deleted + ' file' + (r.deleted === 1 ? '' : 's') + (r.skipped ? ' · ' + r.skipped + ' kept' : ''));
+    await load();
+  });
+  await load();
 }
+
+const PROP_GROUPS = [
+  ['General', ['motd','server-port','server-ip','max-players','online-mode','enable-status','hide-online-players','enforce-secure-profile','prevent-proxy-connections','network-compression-threshold','enable-query','query.port','enable-rcon','rcon.port','rcon.password','rcon.broadcast','broadcast-console-to-ops','broadcast-rcon-to-ops','enable-jmx-monitoring','debug']],
+  ['Gameplay', ['gamemode','force-gamemode','difficulty','hardcore','pvp','allow-flight','allow-nether','spawn-monsters','spawn-animals','spawn-npcs','spawn-phantoms','enable-command-block','player-idle-timeout','max-entity-cramming','max-command-fork-count','max-chained-neighbor-updates','pause-when-empty-seconds']],
+  ['World', ['level-name','level-seed','level-type','generator-settings','initial-enabled-packs','initial-disabled-packs','max-world-size','spawn-protection','generate-structures','view-distance','simulation-distance','sync-chunk-writes','max-tick-time','entity-broadcast-range-percentage']],
+  ['Players and security', ['white-list','enforce-whitelist','op-permission-level','function-permission-level','rate-limit','text-filtering-config','enable-code-of-conduct','bug-report-link']],
+  ['Resource packs', ['resource-pack','resource-pack-sha1','resource-pack-prompt','resource-pack-id','require-resource-pack']],
+];
+const propGroup = k => { for (const [g, keys] of PROP_GROUPS) if (keys.includes(k)) return g; return 'Other'; };
 
 async function propsTab(name, n, body) {
   const d = await api(`/servers/${n}/properties`);
   if (!body.isConnected) return;
   if (!d.exists) { body.innerHTML = `<div class="card">no <code>server.properties</code> yet. start the server once and it will be generated.</div>`; return; }
-  body.innerHTML = `<div class="card"><div class="props">${d.items.map((p, i) => {
-      const bool = p.value === 'true' || p.value === 'false';
-      return `<div><label>${esc(p.key)}</label>${bool ? `<select data-i="${i}"><option ${p.value === 'true' ? 'selected' : ''}>true</option><option ${p.value === 'false' ? 'selected' : ''}>false</option></select>` : `<input type="text" data-i="${i}" value="${esc(p.value)}">`}</div>`; }).join('')}</div>
-    <div class="actions"><button class="btn primary" id="save">Save properties</button></div></div>`;
-  $('#save').onclick = guard(async () => {
-    const items = d.items.map((p, i) => ({ key: p.key, value: $(`[data-i="${i}"]`).value }));
-    const r = await api(`/servers/${n}/properties`, { method: 'POST', body: { items } }); toast(r.note || 'Saved');
+  const items = d.items;
+  const order = [...PROP_GROUPS.map(g => g[0]), 'Other'];
+  const groups = new Map(order.map(g => [g, []]));
+  items.forEach((p, i) => groups.get(propGroup(p.key)).push(i));
+  body.innerHTML = `<div class="card" style="margin-bottom:16px"><div class="titlerow" style="margin-bottom:8px">
+      <h3 style="margin:0">Server properties</h3><span style="flex:1"></span><span class="state" id="pNote">Saves by itself</span></div>
+      <input type="text" id="pFilter" placeholder="Filter properties by name" spellcheck="false">
+      <p class="state" style="margin:10px 0 0">Changes are written to <code>server.properties</code> as you type. Restart the server to apply them.</p></div>
+    ${order.filter(g => groups.get(g).length).map(g => `<div class="card" style="margin-bottom:16px" data-g="${esc(g)}"><h3>${esc(g)}</h3><div class="props">${groups.get(g).map(i => {
+      const p = items[i], bool = p.value === 'true' || p.value === 'false';
+      return `<div data-row="${i}"><label>${esc(p.key)}</label>${bool
+        ? `<select data-i="${i}"><option ${p.value === 'true' ? 'selected' : ''}>true</option><option ${p.value === 'false' ? 'selected' : ''}>false</option></select>`
+        : `<input type="text" data-i="${i}" value="${esc(p.value)}" spellcheck="false">`}</div>`;
+    }).join('')}</div></div>`).join('')}`;
+  const save = guard(async () => {
+    const payload = items.map((p, i) => { const el = $(`[data-i="${i}"]`); return { key: p.key, value: el ? el.value : p.value }; });
+    const r = await api(`/servers/${n}/properties`, { method: 'POST', body: { items: payload } });
+    note('#pNote', r.note ? 'Saved. ' + r.note : 'Saved');
   });
+  let t;
+  body.querySelectorAll('[data-i]').forEach(el => {
+    const go = () => { clearTimeout(t); t = setTimeout(save, 800); };
+    el.addEventListener('input', go); el.addEventListener('change', go);
+  });
+  $('#pFilter').oninput = () => {
+    const q = $('#pFilter').value.trim().toLowerCase();
+    body.querySelectorAll('[data-row]').forEach(r => { r.style.display = !q || items[+r.dataset.row].key.toLowerCase().includes(q) ? '' : 'none'; });
+    body.querySelectorAll('[data-g]').forEach(c => { c.style.display = [...c.querySelectorAll('[data-row]')].some(r => r.style.display !== 'none') ? '' : 'none'; });
+  };
 }
 
 function route() {
@@ -600,7 +1151,7 @@ function route() {
   guard(async () => m ? serverView(decodeURIComponent(m[1]), m[2] || 'info') : listView())();
 }
 addEventListener('hashchange', route);
-route(); guard(loadAddress)(); guard(loadFavicon)();
+route(); guard(loadAddress)(); guard(loadFavicon)(); guard(loadPrefs)();
 </script>
 </body>
 </html>

@@ -14,3 +14,7 @@ target_link_libraries(servermanager PRIVATE httplib::httplib nlohmann_json::nloh
 
 add_custom_command(TARGET servermanager POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/web $<TARGET_FILE_DIR:servermanager>/web)
+ 
+if(WIN32)
+  target_link_libraries(servermanager PRIVATE iphlpapi ws2_32)
+endif()

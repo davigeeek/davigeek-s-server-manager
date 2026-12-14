@@ -6,7 +6,9 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -174,6 +176,7 @@ ExecResult exec_capture(const std::vector<std::string>& argv, const fs::path& cw
 struct Config {
     std::string root, curseforge_key, java = "java", public_address;
     int port = 8080, default_ram = 4096;
+    bool confirm_dialogs = true;
 } cfg;
 std::mutex cfg_m;
 fs::path g_home;
@@ -189,7 +192,7 @@ fs::path config_home() {
 
 void save_config() {
     json j = {{"root", cfg.root}, {"port", cfg.port}, {"curseforge_key", cfg.curseforge_key}, {"java", cfg.java},
-              {"public_address", cfg.public_address}, {"default_ram", cfg.default_ram}};
+              {"public_address", cfg.public_address}, {"default_ram", cfg.default_ram}, {"confirm_dialogs", cfg.confirm_dialogs}};
     std::ofstream(g_home / "config.json") << j.dump(2);
 }
 void load_config() {
@@ -204,6 +207,7 @@ void load_config() {
             cfg.root = j.value("root", cfg.root); cfg.port = j.value("port", cfg.port);
             cfg.curseforge_key = j.value("curseforge_key", ""); cfg.java = j.value("java", cfg.java);
             cfg.public_address = j.value("public_address", ""); cfg.default_ram = j.value("default_ram", cfg.default_ram);
+            cfg.confirm_dialogs = j.value("confirm_dialogs", cfg.confirm_dialogs);
         }
     }
     fs::create_directories(cfg.root, ec);
@@ -476,7 +480,13 @@ struct Running {
     Proc p; std::mutex m; std::deque<std::string> lines; size_t first = 0; std::time_t started = std::time(nullptr);
     std::atomic<long long> viewer_seen{0};
     std::atomic<bool> window_gone{false};
+    std::atomic<double> tps{0};
+    static const std::regex& tps_re() { static const std::regex r(R"(TPS from last 1m, 5m, 15m: *([0-9]+(?:\.[0-9]+)?))"); return r; }
     void push(const std::string& s) {
+        if (s.find("TPS from last") != std::string::npos) {
+            std::smatch m;
+            if (std::regex_search(s, m, tps_re())) tps.store(atof(m[1].str().c_str()));
+        }
         std::lock_guard<std::mutex> l(m);
         lines.push_back(s); if (lines.size() > 3000) { lines.pop_front(); first++; }
     }
@@ -500,6 +510,73 @@ std::shared_ptr<Running> get_run(const std::string& name) {
     return it == g_run.end() ? nullptr : it->second;
 }
 bool is_running(const std::string& name) { auto r = get_run(name); return r && r->p.running(); }
+
+struct SysMem { long long total_mb = 0, avail_mb = 0; bool ok = false; };
+SysMem sys_mem() {
+    SysMem r;
+#ifdef _WIN32
+    MEMORYSTATUSEX m{}; m.dwLength = sizeof m;
+    if (!GlobalMemoryStatusEx(&m)) return r;
+    r.total_mb = (long long)(m.ullTotalPhys / 1048576);
+    r.avail_mb = (long long)(m.ullAvailPhys / 1048576);
+#else
+    std::ifstream f("/proc/meminfo");
+    if (!f) return r;
+    std::string k, unit; long long v = 0;
+    while (f >> k >> v >> unit) {
+        if (k == "MemTotal:") r.total_mb = v / 1024;
+        else if (k == "MemAvailable:") r.avail_mb = v / 1024;
+    }
+#endif
+    r.ok = r.total_mb > 0;
+    return r;
+}
+long long pid_rss_mb(long long pid) {
+#ifdef _WIN32
+    (void)pid; return 0;
+#else
+    if (pid <= 0) return 0;
+    std::ifstream f("/proc/" + std::to_string(pid) + "/status");
+    std::string line;
+    while (std::getline(f, line))
+        if (line.rfind("VmRSS:", 0) == 0) return atoll(line.c_str() + 6) / 1024;
+    return 0;
+#endif
+}
+int cpu_count() {
+    static int n = 0;
+    if (!n) {
+#ifdef _WIN32
+        SYSTEM_INFO si; GetSystemInfo(&si); n = (int)si.dwNumberOfProcessors;
+#else
+        long c = sysconf(_SC_NPROCESSORS_ONLN); n = c > 0 ? (int)c : 1;
+#endif
+    }
+    return std::max(1, n);
+}
+double cpu_percent() {
+    static std::mutex mu; std::lock_guard<std::mutex> l(mu);
+    static unsigned long long prev_total = 0, prev_idle = 0;
+    unsigned long long total = 0, idle = 0;
+#ifdef _WIN32
+    FILETIME fi{}, fk{}, fu{};
+    if (!GetSystemTimes(&fi, &fk, &fu)) return 0.0;
+    auto f = [](const FILETIME& t) { return ((unsigned long long)t.dwHighDateTime << 32) | t.dwLowDateTime; };
+    idle = f(fi); total = f(fk) + f(fu);
+#else
+    std::ifstream f("/proc/stat"); std::string cpu;
+    if (!(f >> cpu)) return 0.0;
+    unsigned long long v[10] = {0};
+    for (int i = 0; i < 10 && (f >> v[i]); i++) {}
+    for (int i = 0; i < 10; i++) total += v[i];
+    idle = v[3] + v[4];
+#endif
+    if (!prev_total) { prev_total = total; prev_idle = idle; return 0.0; }
+    unsigned long long dt = total - prev_total, di = idle - prev_idle;
+    prev_total = total; prev_idle = idle;
+    if (!dt) return 0.0;
+    return std::clamp(100.0 * (double)(dt - std::min(di, dt)) / (double)dt, 0.0, 100.0);
+}
 
 struct JavaInst { int major; std::string path; };
 #ifdef _WIN32
@@ -631,7 +708,7 @@ bool start_console_window(const std::string& name, int port) {
     char exe[32768];
     DWORD n = GetModuleFileNameA(nullptr, exe, (DWORD)sizeof exe);
     if (!n || n >= (DWORD)sizeof exe) return false;
-    std::string cmd = "\"" + std::string(exe) + "\" --console-view " + std::to_string(port) + " \"" + name + "\"";
+    std::string cmd = "\"" + std::string(exe) + "\" --console-view " + std::to_string(port) + " \"" + name + "\" window";
     std::vector<char> buf(cmd.begin(), cmd.end()); buf.push_back('\0');
     STARTUPINFOA si{}; si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
@@ -653,7 +730,7 @@ bool start_console_window(const std::string& name, int port) {
     for (auto& t : terms) {
         std::string path = find_in_path(t.exe);
         if (path.empty()) continue;
-        std::vector<std::string> av = {path, t.flag, self, "--console-view", std::to_string(port), name};
+        std::vector<std::string> av = {path, t.flag, self, "--console-view", std::to_string(port), name, "window"};
         return spawn_detached(av);
     }
     return false;
@@ -667,10 +744,29 @@ std::string start_server(const std::string& name, const fs::path& dir) {
     std::lock_guard<std::mutex> l(g_run_m);
     auto it = g_run.find(name);
     if (it != g_run.end() && it->second->p.running()) return "server is already running";
-    for (auto& [other, r] : g_run)
-        if (other != name && r->p.running()) return "\"" + other + "\" is running. stop it before starting another server.";
     json meta = load_meta(dir);
     int ram = meta.value("ram", default_ram());
+    auto port_of = [](const fs::path& d) {
+        auto p = read_props(d);
+        return p.count("server-port") ? p["server-port"] : std::string("25565");
+    };
+    std::string my_port = port_of(dir);
+    for (auto& [other, r] : g_run) {
+        if (other == name || !r->p.running()) continue;
+        if (port_of(root_dir() / other) == my_port)
+            return "\"" + other + "\" already uses port " + my_port + ". change the port in Server properties.";
+    }
+    SysMem sm = sys_mem();
+    if (sm.ok) {
+        long long taken = 0;
+        for (auto& [other, r] : g_run)
+            if (r->p.running()) taken += load_meta(root_dir() / other).value("ram", default_ram());
+        long long free_mb = sm.avail_mb - taken;
+        if (free_mb < ram)
+            return "not enough memory: this server needs " + std::to_string(ram) + " MB, but only about " +
+                   std::to_string(std::max(0LL, free_mb)) + " MB is free (" + std::to_string(sm.avail_mb) +
+                   " MB available, " + std::to_string(taken) + " MB already given to running servers). lower the memory or stop a server.";
+    }
     std::string jar = meta.value("jar", "");
     JavaInst ji;
     try { ji = resolve_java(meta, detect(dir)["version"]); } catch (std::exception& e) { return e.what(); }
@@ -1086,6 +1182,743 @@ std::string favicon_mime(const fs::path& p) {
     return e == ".png" ? "image/png" : e == ".svg" ? "image/svg+xml" : "image/x-icon";
 }
 
+struct MD5 {
+    uint32_t h[4] = {0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u};
+    unsigned char buf[64]{};
+    size_t fill = 0;
+    uint64_t total = 0;
+    static uint32_t rol(uint32_t x, int c) { return (x << c) | (x >> (32 - c)); }
+    void block(const unsigned char* p) {
+        static const uint32_t K[64] = {
+            0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu, 0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
+            0x698098d8u, 0x8b44f7afu, 0xffff5bb1u, 0x895cd7beu, 0x6b901122u, 0xfd987193u, 0xa679438eu, 0x49b40821u,
+            0xf61e2562u, 0xc040b340u, 0x265e5a51u, 0xe9b6c7aau, 0xd62f105du, 0x02441453u, 0xd8a1e681u, 0xe7d3fbc8u,
+            0x21e1cde6u, 0xc33707d6u, 0xf4d50d87u, 0x455a14edu, 0xa9e3e905u, 0xfcefa3f8u, 0x676f02d9u, 0x8d2a4c8au,
+            0xfffa3942u, 0x8771f681u, 0x6d9d6122u, 0xfde5380cu, 0xa4beea44u, 0x4bdecfa9u, 0xf6bb4b60u, 0xbebfbc70u,
+            0x289b7ec6u, 0xeaa127fau, 0xd4ef3085u, 0x04881d05u, 0xd9d4d039u, 0xe6db99e5u, 0x1fa27cf8u, 0xc4ac5665u,
+            0xf4292244u, 0x432aff97u, 0xab9423a7u, 0xfc93a039u, 0x655b59c3u, 0x8f0ccc92u, 0xffeff47du, 0x85845dd1u,
+            0x6fa87e4fu, 0xfe2ce6e0u, 0xa3014314u, 0x4e0811a1u, 0xf7537e82u, 0xbd3af235u, 0x2ad7d2bbu, 0xeb86d391u};
+        static const int S[64] = {7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+                                  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+                                  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+                                  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
+        uint32_t m[16];
+        for (int i = 0; i < 16; i++)
+            m[i] = (uint32_t)p[i * 4] | ((uint32_t)p[i * 4 + 1] << 8) | ((uint32_t)p[i * 4 + 2] << 16) | ((uint32_t)p[i * 4 + 3] << 24);
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        for (int i = 0; i < 64; i++) {
+            uint32_t f; int g;
+            if (i < 16) { f = (b & c) | (~b & d); g = i; }
+            else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) & 15; }
+            else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) & 15; }
+            else { f = c ^ (b | ~d); g = (7 * i) & 15; }
+            uint32_t t = d; d = c; c = b;
+            b = b + rol(a + f + K[i] + m[g], S[i]); a = t;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+    }
+    void add(const unsigned char* p, size_t n) {
+        total += n;
+        while (n) {
+            size_t k = std::min(n, sizeof buf - fill);
+            memcpy(buf + fill, p, k); fill += k; p += k; n -= k;
+            if (fill == sizeof buf) { block(buf); fill = 0; }
+        }
+    }
+    void done(unsigned char out[16]) {
+        uint64_t bits = total * 8;
+        unsigned char one = 0x80, zero = 0, len[8];
+        add(&one, 1);
+        while (fill != 56) add(&zero, 1);
+        for (int i = 0; i < 8; i++) len[i] = (unsigned char)(bits >> (8 * i));
+        add(len, 8);
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) out[i * 4 + j] = (unsigned char)(h[i] >> (8 * j));
+    }
+};
+
+std::string offline_uuid(const std::string& player) {
+    std::string d = "OfflinePlayer:" + player;
+    MD5 c; c.add((const unsigned char*)d.data(), d.size());
+    unsigned char h[16]; c.done(h);
+    h[6] = (unsigned char)((h[6] & 0x0F) | 0x30);
+    h[8] = (unsigned char)((h[8] & 0x3F) | 0x80);
+    char b[40];
+    snprintf(b, sizeof b, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+             (unsigned)h[0], (unsigned)h[1], (unsigned)h[2], (unsigned)h[3], (unsigned)h[4], (unsigned)h[5],
+             (unsigned)h[6], (unsigned)h[7], (unsigned)h[8], (unsigned)h[9], (unsigned)h[10], (unsigned)h[11],
+             (unsigned)h[12], (unsigned)h[13], (unsigned)h[14], (unsigned)h[15]);
+    return b;
+}
+
+bool safe_player(const std::string& s) {
+    if (s.empty() || s.size() > 16) return false;
+    for (unsigned char c : s) if (!(isalnum(c) || c == '_')) return false;
+    return true;
+}
+std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
+bool ci_eq(const std::string& a, const std::string& b) { return lower(a) == lower(b); }
+
+fs::path whitelist_path(const fs::path& dir) { return dir / "whitelist.json"; }
+json read_whitelist(const fs::path& dir) {
+    json j = json::parse(read_file(whitelist_path(dir)), nullptr, false);
+    return j.is_array() ? j : json::array();
+}
+void write_whitelist(const fs::path& dir, const json& arr) {
+    std::ofstream(whitelist_path(dir)) << arr.dump(2) << "\n";
+}
+void set_prop(const fs::path& dir, const std::string& key, const std::string& value) {
+    std::string line = key + "=" + value, cur;
+    std::vector<std::string> lines; bool found = false;
+    std::ifstream in(dir / "server.properties");
+    while (std::getline(in, cur)) {
+        if (!cur.empty() && cur.back() == '\r') cur.pop_back();
+        if (cur.rfind(key + "=", 0) == 0) { cur = line; found = true; }
+        lines.push_back(cur);
+    }
+    in.close();
+    if (!found) lines.push_back(line);
+    std::ofstream out(dir / "server.properties");
+    for (auto& l : lines) out << l << "\n";
+}
+std::string mojang_uuid(const std::string& player, std::string& canonical) {
+    json j;
+    try {
+        j = jget("https://api.mojang.com/users/profiles/minecraft/" + url_enc(player));
+    } catch (std::exception&) {
+        throw std::runtime_error("mojang does not know \"" + player + "\". check the exact spelling, or use an offline-mode server (online-mode=false in server.properties).");
+    }
+    std::string id = sget(j, "id");
+    if (id.size() != 32) throw std::runtime_error("mojang did not return a uuid for \"" + player + "\"");
+    std::string nm = sget(j, "name");
+    if (!nm.empty()) canonical = nm;
+    return id.substr(0, 8) + "-" + id.substr(8, 4) + "-" + id.substr(12, 4) + "-" + id.substr(16, 4) + "-" + id.substr(20);
+}
+
+uint32_t crc32_buf(const unsigned char* p, size_t n) {
+    static uint32_t t[256];
+    static bool ready = false;
+    if (!ready) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            t[i] = c;
+        }
+        ready = true;
+    }
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+struct BitReader {
+    const unsigned char* d;
+    size_t n, pos = 0;
+    uint32_t buf = 0;
+    int cnt = 0;
+    bool bad = false;
+    BitReader(const unsigned char* p, size_t len) : d(p), n(len) {}
+    int bit() {
+        if (!cnt) { if (pos >= n) { bad = true; return 0; } buf = d[pos++]; cnt = 8; }
+        int v = (int)(buf & 1);
+        buf >>= 1; cnt--;
+        return v;
+    }
+    uint32_t bits(int k) { uint32_t v = 0; for (int i = 0; i < k; i++) v |= (uint32_t)bit() << i; return v; }
+};
+
+struct HuffCode { short count[16]; short symbol[288]; };
+
+void huff_build(HuffCode& h, const unsigned char* len, int n) {
+    memset(h.count, 0, sizeof h.count);
+    for (int i = 0; i < n; i++) h.count[len[i]]++;
+    short offs[16];
+    offs[0] = offs[1] = 0;
+    for (int i = 1; i < 15; i++) offs[i + 1] = (short)(offs[i] + h.count[i]);
+    for (int i = 0; i < n; i++) if (len[i]) h.symbol[offs[len[i]]++] = (short)i;
+}
+
+int huff_decode(BitReader& br, const HuffCode& h) {
+    int code = 0, first = 0, index = 0;
+    for (int len = 1; len < 16; len++) {
+        code |= br.bit();
+        if (br.bad) return -1;
+        int count = h.count[len];
+        if (code - first < count) return h.symbol[index + (code - first)];
+        index += count; first = (first + count) << 1; code <<= 1;
+    }
+    return -1;
+}
+
+static const short INFLATE_LBASE[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
+static const short INFLATE_LEXT[29]  = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
+static const short INFLATE_DBASE[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
+static const short INFLATE_DEXT[30]  = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
+
+bool inflate_raw(const unsigned char* src, size_t n, std::string& out) {
+    const size_t cap = 64u << 20;
+    BitReader br(src, n);
+    out.clear();
+    int last;
+    do {
+        last = br.bit();
+        int type = (int)br.bits(2);
+        if (br.bad) return false;
+        if (type == 0) {
+            br.cnt = 0; br.buf = 0;
+            if (br.pos + 4 > br.n) return false;
+            unsigned len = (unsigned)src[br.pos] | ((unsigned)src[br.pos + 1] << 8);
+            unsigned nlen = (unsigned)src[br.pos + 2] | ((unsigned)src[br.pos + 3] << 8);
+            br.pos += 4;
+            if ((len ^ 0xFFFFu) != nlen || br.pos + len > br.n) return false;
+            out.append((const char*)src + br.pos, len);
+            br.pos += len;
+        } else if (type == 3) {
+            return false;
+        } else {
+            HuffCode lit, dist;
+            if (type == 1) {
+                unsigned char l[288];
+                int i = 0;
+                for (; i < 144; i++) l[i] = 8;
+                for (; i < 256; i++) l[i] = 9;
+                for (; i < 280; i++) l[i] = 7;
+                for (; i < 288; i++) l[i] = 8;
+                huff_build(lit, l, 288);
+                unsigned char d[30];
+                for (i = 0; i < 30; i++) d[i] = 5;
+                huff_build(dist, d, 30);
+            } else {
+                int hlit = (int)br.bits(5) + 257, hdist = (int)br.bits(5) + 1, hclen = (int)br.bits(4) + 4;
+                if (br.bad || hlit > 286 || hdist > 30) return false;
+                static const unsigned char ord[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
+                unsigned char cl[19] = {0};
+                for (int i = 0; i < hclen; i++) cl[ord[i]] = (unsigned char)br.bits(3);
+                HuffCode ch;
+                huff_build(ch, cl, 19);
+                unsigned char lens[288 + 30] = {0};
+                int i = 0, total = hlit + hdist;
+                while (i < total) {
+                    int sym = huff_decode(br, ch);
+                    if (sym < 0 || br.bad) return false;
+                    if (sym < 16) { lens[i++] = (unsigned char)sym; continue; }
+                    int rep, val = 0;
+                    if (sym == 16) { if (i == 0) return false; val = lens[i - 1]; rep = 3 + (int)br.bits(2); }
+                    else if (sym == 17) rep = 3 + (int)br.bits(3);
+                    else rep = 11 + (int)br.bits(7);
+                    if (br.bad || i + rep > total) return false;
+                    while (rep--) lens[i++] = (unsigned char)val;
+                }
+                huff_build(lit, lens, hlit);
+                huff_build(dist, lens + hlit, hdist);
+            }
+            while (true) {
+                int sym = huff_decode(br, lit);
+                if (sym < 0 || br.bad) return false;
+                if (sym < 256) {
+                    out.push_back((char)sym);
+                } else if (sym == 256) {
+                    break;
+                } else {
+                    sym -= 257;
+                    if (sym >= 29) return false;
+                    int len = INFLATE_LBASE[sym] + (int)br.bits(INFLATE_LEXT[sym]);
+                    int ds = huff_decode(br, dist);
+                    if (ds < 0 || ds >= 30 || br.bad) return false;
+                    int d = INFLATE_DBASE[ds] + (int)br.bits(INFLATE_DEXT[ds]);
+                    if (d <= 0 || (size_t)d > out.size()) return false;
+                    size_t start = out.size() - (size_t)d;
+                    for (int k = 0; k < len; k++) out.push_back(out[start + (size_t)k]);
+                }
+                if (out.size() > cap) return false;
+            }
+        }
+        if (out.size() > cap) return false;
+    } while (!last);
+    return !br.bad;
+}
+
+bool gzip_decompress(const std::string& in, std::string& out) {
+    const unsigned char* p = (const unsigned char*)in.data();
+    size_t n = in.size(), off = 10;
+    if (n < 2 || p[0] != 0x1f || p[1] != 0x8b) { out = in; return true; }
+    if (n < 18 || p[2] != 8) return false;
+    int flg = p[3];
+    if (flg & 4) { if (off + 2 > n) return false; size_t xlen = (size_t)p[off] | ((size_t)p[off + 1] << 8); off += 2 + xlen; }
+    if (flg & 8) { while (off < n && p[off]) off++; off++; }
+    if (flg & 16) { while (off < n && p[off]) off++; off++; }
+    if (flg & 2) off += 2;
+    if (off >= n) return false;
+    return inflate_raw(p + off, n - off, out);
+}
+
+std::string gzip_compress(const std::string& in) {
+    std::string o;
+    o.reserve(in.size() + in.size() / 65535 * 5 + 32);
+    const unsigned char hdr[10] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff};
+    o.append((const char*)hdr, 10);
+    size_t pos = 0;
+    do {
+        size_t len = std::min<size_t>(65535, in.size() - pos);
+        bool last = pos + len == in.size();
+        uint16_t nl = (uint16_t)~len;
+        o.push_back((char)(last ? 1 : 0));
+        o.push_back((char)(len & 0xFF));
+        o.push_back((char)((len >> 8) & 0xFF));
+        o.push_back((char)(nl & 0xFF));
+        o.push_back((char)((nl >> 8) & 0xFF));
+        o.append(in, pos, len);
+        pos += len;
+    } while (pos < in.size());
+    uint32_t c = crc32_buf((const unsigned char*)in.data(), in.size());
+    uint32_t sz = (uint32_t)in.size();
+    for (int i = 0; i < 4; i++) o.push_back((char)((c >> (8 * i)) & 0xFF));
+    for (int i = 0; i < 4; i++) o.push_back((char)((sz >> (8 * i)) & 0xFF));
+    return o;
+}
+
+struct NbtTag {
+    int type = 0;
+    std::string name, str;
+    int64_t num = 0;
+    double dbl = 0;
+    int list_type = 0;
+    std::vector<NbtTag> kids;
+    std::vector<int64_t> arr;
+};
+
+struct NbtReader {
+    const unsigned char* p;
+    size_t n, pos = 0;
+    bool bad = false;
+    int depth = 0;
+    NbtReader(const unsigned char* d, size_t len) : p(d), n(len) {}
+    bool need(size_t k) { if (pos + k > n) { bad = true; return false; } return true; }
+    uint8_t u8() { return need(1) ? p[pos++] : 0; }
+    uint16_t u16() { if (!need(2)) return 0; uint16_t v = (uint16_t)(((unsigned)p[pos] << 8) | p[pos + 1]); pos += 2; return v; }
+    uint32_t u32() { if (!need(4)) return 0; uint32_t v = ((uint32_t)p[pos] << 24) | ((uint32_t)p[pos+1] << 16) | ((uint32_t)p[pos+2] << 8) | p[pos+3]; pos += 4; return v; }
+    uint64_t u64() { uint64_t a = u32(), b = u32(); return (a << 32) | b; }
+    std::string str() { uint16_t len = u16(); if (bad || !need(len)) return {}; std::string s((const char*)p + pos, len); pos += len; return s; }
+    bool payload(NbtTag& t) {
+        switch (t.type) {
+            case 1: t.num = (int8_t)u8(); break;
+            case 2: t.num = (int16_t)u16(); break;
+            case 3: t.num = (int32_t)u32(); break;
+            case 4: t.num = (int64_t)u64(); break;
+            case 5: { uint32_t v = u32(); float f; memcpy(&f, &v, 4); t.dbl = f; break; }
+            case 6: { uint64_t v = u64(); double d; memcpy(&d, &v, 8); t.dbl = d; break; }
+            case 7: { int32_t len = (int32_t)u32(); if (len < 0 || !need((size_t)len)) return false;
+                      t.arr.assign(p + pos, p + pos + len); pos += (size_t)len; break; }
+            case 8: t.str = str(); break;
+            case 9: {
+                t.list_type = u8();
+                int32_t len = (int32_t)u32();
+                if (bad || len < 0 || len > 5000000) return false;
+                if (t.list_type == 0) break;
+                for (int32_t i = 0; i < len; i++) {
+                    NbtTag e; e.type = t.list_type;
+                    if (!payload(e)) return false;
+                    t.kids.push_back(std::move(e));
+                }
+                break;
+            }
+            case 10: {
+                if (++depth > 512) return false;
+                while (true) {
+                    int ct = u8();
+                    if (bad) return false;
+                    if (ct == 0) break;
+                    NbtTag c; c.type = ct; c.name = str();
+                    if (bad || !payload(c)) return false;
+                    t.kids.push_back(std::move(c));
+                }
+                depth--;
+                break;
+            }
+            case 11: { int32_t len = (int32_t)u32(); if (len < 0) return false; t.arr.clear(); t.arr.reserve((size_t)len);
+                       for (int32_t i = 0; i < len; i++) t.arr.push_back((int32_t)u32()); break; }
+            case 12: { int32_t len = (int32_t)u32(); if (len < 0) return false; t.arr.clear(); t.arr.reserve((size_t)len);
+                       for (int32_t i = 0; i < len; i++) t.arr.push_back((int64_t)u64()); break; }
+            default: return false;
+        }
+        return !bad;
+    }
+};
+
+bool nbt_read(const std::string& data, NbtTag& root) {
+    NbtReader r((const unsigned char*)data.data(), data.size());
+    int type = r.u8();
+    if (r.bad || type != 10) return false;
+    root = NbtTag{};
+    root.type = 10;
+    root.name = r.str();
+    return !r.bad && r.payload(root) && !r.bad;
+}
+
+void nbt_put_u16(std::string& o, uint16_t v) { o.push_back((char)((v >> 8) & 0xFF)); o.push_back((char)(v & 0xFF)); }
+void nbt_put_u32(std::string& o, uint32_t v) { for (int i = 3; i >= 0; i--) o.push_back((char)((v >> (8 * i)) & 0xFF)); }
+void nbt_put_u64(std::string& o, uint64_t v) { for (int i = 7; i >= 0; i--) o.push_back((char)((v >> (8 * i)) & 0xFF)); }
+
+void nbt_write_payload(std::string& o, const NbtTag& t) {
+    switch (t.type) {
+        case 1: o.push_back((char)(uint8_t)t.num); break;
+        case 2: nbt_put_u16(o, (uint16_t)t.num); break;
+        case 3: nbt_put_u32(o, (uint32_t)t.num); break;
+        case 4: nbt_put_u64(o, (uint64_t)t.num); break;
+        case 5: { float f = (float)t.dbl; uint32_t v; memcpy(&v, &f, 4); nbt_put_u32(o, v); break; }
+        case 6: { double d = t.dbl; uint64_t v; memcpy(&v, &d, 8); nbt_put_u64(o, v); break; }
+        case 7: nbt_put_u32(o, (uint32_t)t.arr.size()); for (auto v : t.arr) o.push_back((char)(uint8_t)v); break;
+        case 8: nbt_put_u16(o, (uint16_t)t.str.size()); o += t.str; break;
+        case 9: {
+            int lt = t.kids.empty() ? t.list_type : t.kids[0].type;
+            o.push_back((char)(uint8_t)lt);
+            nbt_put_u32(o, (uint32_t)t.kids.size());
+            for (auto& e : t.kids) nbt_write_payload(o, e);
+            break;
+        }
+        case 10:
+            for (auto& c : t.kids) {
+                o.push_back((char)(uint8_t)c.type);
+                nbt_put_u16(o, (uint16_t)c.name.size());
+                o += c.name;
+                nbt_write_payload(o, c);
+            }
+            o.push_back(0);
+            break;
+        case 11: nbt_put_u32(o, (uint32_t)t.arr.size()); for (auto v : t.arr) nbt_put_u32(o, (uint32_t)v); break;
+        case 12: nbt_put_u32(o, (uint32_t)t.arr.size()); for (auto v : t.arr) nbt_put_u64(o, (uint64_t)v); break;
+        default: break;
+    }
+}
+
+void nbt_write(std::string& o, const NbtTag& root) {
+    o.push_back(10);
+    nbt_put_u16(o, (uint16_t)root.name.size());
+    o += root.name;
+    nbt_write_payload(o, root);
+}
+
+NbtTag* nt_get(NbtTag& c, const std::string& key) {
+    for (auto& k : c.kids) if (k.name == key) return &k;
+    return nullptr;
+}
+double nt_num(NbtTag& c, const char* key, double def) {
+    NbtTag* t = nt_get(c, key);
+    if (!t) return def;
+    return (t->type == 5 || t->type == 6) ? t->dbl : (double)t->num;
+}
+std::string nt_str(NbtTag& c, const char* key) {
+    NbtTag* t = nt_get(c, key);
+    return t && t->type == 8 ? t->str : std::string();
+}
+void nbt_del(NbtTag& c, const std::string& key) {
+    c.kids.erase(std::remove_if(c.kids.begin(), c.kids.end(), [&](const NbtTag& k) { return k.name == key; }), c.kids.end());
+}
+NbtTag& nbt_make(NbtTag& c, const std::string& key, int type) {
+    for (auto& k : c.kids) if (k.name == key) {
+        if (k.type != type) { NbtTag n; n.name = key; n.type = type; k = n; }
+        return k;
+    }
+    NbtTag n; n.name = key; n.type = type;
+    c.kids.push_back(n);
+    return c.kids.back();
+}
+void nbt_put_num(NbtTag& c, const std::string& key, int defType, double v) {
+    NbtTag* e = nt_get(c, key);
+    int type = (e && e->type >= 1 && e->type <= 6) ? e->type : defType;
+    NbtTag& t = nbt_make(c, key, type);
+    if (type == 5 || type == 6) t.dbl = v; else t.num = (int64_t)llround(v);
+}
+void nbt_put_str(NbtTag& c, const std::string& key, const std::string& v) { nbt_make(c, key, 8).str = v; }
+
+bool nbt_load_file(const fs::path& p, NbtTag& root, std::string& err) {
+    std::string raw = read_file(p), plain;
+    if (raw.empty()) { err = "this player data file is empty"; return false; }
+    if (!gzip_decompress(raw, plain)) { err = "could not read this player data file"; return false; }
+    if (!nbt_read(plain, root)) { err = "this player data is in an unsupported format"; return false; }
+    return true;
+}
+
+bool nbt_save_file(const fs::path& p, const NbtTag& root) {
+    std::string raw;
+    nbt_write(raw, root);
+    std::string gz = gzip_compress(raw);
+    fs::path tmp = p; tmp += ".tmp";
+    { std::ofstream o(tmp, std::ios::binary | std::ios::trunc); o.write(gz.data(), (std::streamsize)gz.size()); }
+    std::error_code ec;
+    fs::path bak = p; bak += ".bak";
+    fs::copy_file(p, bak, fs::copy_options::overwrite_existing, ec);
+    fs::remove(p, ec);
+    fs::rename(tmp, p, ec);
+    if (ec) { fs::remove(tmp, ec); return false; }
+    return true;
+}
+
+std::string uuid_norm(const std::string& s) {
+    std::string o;
+    for (char c : s) if (isxdigit((unsigned char)c)) o.push_back((char)tolower((unsigned char)c));
+    return o;
+}
+std::string uuid_dash(const std::string& u) {
+    if (u.size() != 32) return u;
+    return u.substr(0, 8) + "-" + u.substr(8, 4) + "-" + u.substr(12, 4) + "-" + u.substr(16, 4) + "-" + u.substr(20);
+}
+
+fs::path pd_dir(const fs::path& dir) {
+    auto props = read_props(dir);
+    std::string lvl = props.count("level-name") ? props["level-name"] : "world";
+    if (lvl.empty() || lvl == "." || lvl == ".." || lvl.find('/') != std::string::npos || lvl.find('\\') != std::string::npos) lvl = "world";
+    return dir / lvl / "playerdata";
+}
+
+fs::path pd_file(const fs::path& dir, const std::string& u) {
+    fs::path pd = pd_dir(dir);
+    for (const std::string& name : {u + ".dat", uuid_dash(u) + ".dat"}) {
+        fs::path f = pd / name;
+        if (fs::exists(f)) return f;
+    }
+    std::error_code ec;
+    if (fs::is_directory(pd, ec))
+        for (auto& e : fs::directory_iterator(pd, ec))
+            if (e.is_regular_file(ec) && e.path().extension() == ".dat" &&
+                uuid_norm(e.path().stem().string()) == u)
+                return e.path();
+    return pd / (uuid_dash(u) + ".dat");
+}
+
+std::map<std::string, std::string> uuid_names(const fs::path& dir) {
+    std::map<std::string, std::string> m;
+    for (const char* f : {"usercache.json", "whitelist.json", "ops.json"}) {
+        json j = json::parse(read_file(dir / f), nullptr, false);
+        if (!j.is_array()) continue;
+        for (auto& e : j) {
+            if (!e.is_object()) continue;
+            std::string u = uuid_norm(sget(e, "uuid")), nm = sget(e, "name");
+            if (u.size() == 32 && !nm.empty()) m[u] = nm;
+        }
+    }
+    return m;
+}
+
+std::string mc_text(const std::string& raw) {
+    if (raw.empty()) return "";
+    json j = json::parse(raw, nullptr, false);
+    if (j.is_string()) return j.get<std::string>();
+    if (j.is_object()) {
+        std::string s = sget(j, "text");
+        if (j.contains("extra") && j["extra"].is_array())
+            for (auto& e : j["extra"]) if (e.is_object()) s += sget(e, "text");
+        return s;
+    }
+    return "";
+}
+
+std::string item_custom_name(NbtTag& it) {
+    NbtTag* tag = nt_get(it, "tag");
+    NbtTag* display = tag ? nt_get(*tag, "display") : nullptr;
+    if (display) { std::string n = mc_text(nt_str(*display, "Name")); if (!n.empty()) return n; }
+    NbtTag* comps = nt_get(it, "components");
+    if (comps) {
+        std::string n = mc_text(nt_str(*comps, "minecraft:custom_name"));
+        if (!n.empty()) return n;
+        n = nt_str(*comps, "minecraft:item_name");
+        if (!n.empty()) return n;
+    }
+    return "";
+}
+
+bool item_enchanted(NbtTag& it) {
+    NbtTag* tag = nt_get(it, "tag");
+    if (tag) { NbtTag* e = nt_get(*tag, "Enchantments"); if (e && e->type == 9 && !e->kids.empty()) return true; }
+    NbtTag* comps = nt_get(it, "components");
+    if (comps) {
+        for (auto& c : comps->kids)
+            if ((c.name == "minecraft:enchantments" || c.name == "minecraft:stored_enchantments") && c.type == 10) return true;
+    }
+    return false;
+}
+
+int item_damage(NbtTag& it) {
+    int d = (int)nt_num(it, "Damage", 0);
+    if (d) return d;
+    NbtTag* comps = nt_get(it, "components");
+    if (comps) {
+        NbtTag* c = nt_get(*comps, "minecraft:damage");
+        if (c) return (int)((c->type == 5 || c->type == 6) ? c->dbl : (double)c->num);
+    }
+    return 0;
+}
+
+json item_json(NbtTag& it, int slot) {
+    std::string id = nt_str(it, "id");
+    if (id.empty()) return json();
+    json j;
+    j["slot"] = slot;
+    j["id"] = id;
+    int cnt = (int)nt_num(it, "count", -1);
+    if (cnt < 0) cnt = (int)nt_num(it, "Count", 1);
+    j["count"] = std::max(1, cnt);
+    int dmg = item_damage(it);
+    if (dmg) j["damage"] = dmg;
+    std::string nm = item_custom_name(it);
+    if (!nm.empty()) j["name"] = nm;
+    if (item_enchanted(it)) j["ench"] = true;
+    return j;
+}
+
+json item_list_json(NbtTag& root, const char* key) {
+    json arr = json::array();
+    NbtTag* list = nt_get(root, key);
+    if (!list || list->type != 9) return arr;
+    int seq = 0;
+    for (auto& it : list->kids) {
+        int slot = seq++;
+        NbtTag* sl = nt_get(it, "Slot");
+        if (sl) slot = (int)((sl->type == 5 || sl->type == 6) ? sl->dbl : (double)sl->num);
+        if (it.type != 10) continue;
+        json j = item_json(it, slot);
+        if (!j.is_null()) arr.push_back(j);
+    }
+    return arr;
+}
+
+double pd_max_health(NbtTag& root) {
+    NbtTag* attrs = nt_get(root, "attributes");
+    if (attrs && attrs->type == 9)
+        for (auto& a : attrs->kids)
+            if (a.type == 10 && nt_str(a, "Name") == "minecraft:generic.max_health")
+                return std::clamp(nt_num(a, "Base", 20.0), 1.0, 2000.0);
+    return 20.0;
+}
+
+json player_summary(NbtTag& root, const std::string& uuid, const std::map<std::string, std::string>& names) {
+    json j;
+    j["uuid"] = uuid_dash(uuid);
+    auto it = names.find(uuid);
+    j["name"] = it != names.end() ? it->second : "";
+    j["health"] = nt_num(root, "Health", 20.0);
+    j["food"] = nt_num(root, "foodLevel", 20.0);
+    j["xp_level"] = (int)nt_num(root, "XpLevel", 0);
+    j["gamemode"] = (int)nt_num(root, "playerGameType", 0);
+    j["dimension"] = nt_str(root, "Dimension");
+    return j;
+}
+
+json player_detail(NbtTag& root, const std::string& uuid, const std::map<std::string, std::string>& names) {
+    json j = player_summary(root, uuid, names);
+    j["max_health"] = pd_max_health(root);
+    j["saturation"] = nt_num(root, "foodSaturationLevel", 5.0);
+    j["exhaustion"] = nt_num(root, "foodExhaustionLevel", 0.0);
+    j["xp_progress"] = nt_num(root, "XpP", 0.0);
+    j["xp_total"] = (int64_t)nt_num(root, "XpTotal", 0);
+    j["selected"] = (int)nt_num(root, "SelectedItemSlot", 0);
+    double xyz[3] = {0, 0, 0}, yaw = 0, pitch = 0;
+    NbtTag* pos = nt_get(root, "Pos");
+    if (pos && pos->type == 9)
+        for (size_t i = 0; i < pos->kids.size() && i < 3; i++)
+            xyz[i] = (pos->kids[i].type == 5 || pos->kids[i].type == 6) ? pos->kids[i].dbl : (double)pos->kids[i].num;
+    NbtTag* rot = nt_get(root, "Rotation");
+    if (rot && rot->type == 9 && !rot->kids.empty()) {
+        yaw = (rot->kids[0].type == 5 || rot->kids[0].type == 6) ? rot->kids[0].dbl : (double)rot->kids[0].num;
+        if (rot->kids.size() > 1) pitch = (rot->kids[1].type == 5 || rot->kids[1].type == 6) ? rot->kids[1].dbl : (double)rot->kids[1].num;
+    }
+    j["pos"] = {{"x", xyz[0]}, {"y", xyz[1]}, {"z", xyz[2]}};
+    j["rot"] = {{"yaw", yaw}, {"pitch", pitch}};
+    j["inventory"] = item_list_json(root, "Inventory");
+    j["ender"] = item_list_json(root, "EnderItems");
+    return j;
+}
+
+json players_json(const fs::path& dir) {
+    json out;
+    std::string name = dir.filename().string();
+    out["running"] = is_running(name);
+    auto props = read_props(dir);
+    out["level"] = props.count("level-name") ? props["level-name"] : "world";
+    out["online_mode"] = !(props.count("online-mode") && ci_eq(props["online-mode"], "false"));
+    auto names = uuid_names(dir);
+    json arr = json::array();
+    std::vector<std::pair<long long, fs::path>> files;
+    std::error_code ec;
+    fs::path pd = pd_dir(dir);
+    if (fs::is_directory(pd, ec))
+        for (auto& e : fs::directory_iterator(pd, ec))
+            if (e.is_regular_file(ec) && e.path().extension() == ".dat") files.push_back({(long long)mtime(e.path()), e.path()});
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (auto& f : files) {
+        std::string u = uuid_norm(f.second.stem().string());
+        if (u.size() != 32) continue;
+        NbtTag root; std::string err;
+        if (!nbt_load_file(f.second, root, err)) continue;
+        json p = player_summary(root, u, names);
+        p["updated"] = f.first;
+        arr.push_back(p);
+        if (arr.size() >= 500) break;
+    }
+    out["players"] = arr;
+    return out;
+}
+
+void nbt_set_pos(NbtTag& root, const std::string& key, int listType, const std::vector<double>& vals) {
+    NbtTag& t = nbt_make(root, key, 9);
+    t.list_type = listType;
+    t.kids.clear();
+    for (double v : vals) {
+        NbtTag e; e.type = listType;
+        if (listType == 5 || listType == 6) e.dbl = v; else e.num = (int64_t)llround(v);
+        t.kids.push_back(e);
+    }
+}
+
+void nbt_set_items(NbtTag& root, const std::string& key, const json& items, bool modern, std::string& err) {
+    NbtTag* existing = nt_get(root, key);
+    std::map<int, NbtTag> old;
+    if (existing && existing->type == 9) {
+        int seq = 0;
+        for (auto& it : existing->kids) {
+            if (it.type != 10) { seq++; continue; }
+            int slot = (int)nt_num(it, "Slot", seq);
+            old[slot] = it;
+            seq++;
+        }
+    }
+    NbtTag& list = nbt_make(root, key, 9);
+    list.list_type = 10;
+    list.kids.clear();
+    std::set<int> seen;
+    static const std::regex item_re(R"(^[a-z0-9_.-]+:[a-z0-9_./-]+$)");
+    for (auto& e : items) {
+        if (!e.is_object()) continue;
+        int slot = e.value("slot", 0);
+        std::string id = lower(e.value("id", std::string()));
+        if (id.empty()) continue;
+        if (slot < -200 || slot > 200) { err = "invalid item slot"; return; }
+        if (!id.empty() && (id.size() > 120 || !std::regex_match(id, item_re))) { err = "invalid item id \"" + id + "\""; return; }
+        if (!seen.insert(slot).second) { err = "two items in slot " + std::to_string(slot); return; }
+        int count = std::clamp(e.value("count", 1), 1, 64);
+        int damage = std::clamp(e.value("damage", 0), 0, 1000000);
+        NbtTag item;
+        item.type = 10;
+        auto f = old.find(slot);
+        if (f != old.end() && nt_str(f->second, "id") == id) item = f->second;
+        bool mc = modern;
+        if (nt_get(item, "count")) mc = true;
+        else if (nt_get(item, "Count")) mc = false;
+        nbt_put_str(item, "id", id);
+        if (mc) { nbt_put_num(item, "count", 3, count); nbt_del(item, "Count"); }
+        else { nbt_put_num(item, "Count", 1, count); nbt_del(item, "count"); }
+        nbt_put_num(item, "Slot", 1, slot);
+        if (mc) {
+            NbtTag& comps = nbt_make(item, "components", 10);
+            if (damage > 0) nbt_put_num(comps, "minecraft:damage", 3, damage); else nbt_del(comps, "minecraft:damage");
+            nbt_del(item, "Damage");
+        } else {
+            if (damage > 0) nbt_put_num(item, "Damage", 3, damage); else nbt_del(item, "Damage");
+        }
+        list.kids.push_back(std::move(item));
+    }
+}
+
 json server_json(const fs::path& dir) {
     json j = detect(dir); std::string name = j["name"];
     j["running"] = is_running(name);
@@ -1101,7 +1934,7 @@ void setup_routes(httplib::Server& svr) {
         std::lock_guard<std::mutex> l(cfg_m);
         reply(res, {{"root", cfg.root}, {"curseforge_key_set", !cfg.curseforge_key.empty()}, {"java", cfg.java},
                     {"public_address", cfg.public_address}, {"default_ram", cfg.default_ram}, {"config_dir", g_home.string()},
-                    {"favicon", !favicon_file().empty()}});
+                    {"favicon", !favicon_file().empty()}, {"confirm_dialogs", cfg.confirm_dialogs}});
     });
     svr.Post("/api/settings", [](const Request& req, Response& res) {
         json b = body(req);
@@ -1111,6 +1944,7 @@ void setup_routes(httplib::Server& svr) {
           if (b.contains("default_ram") && b["default_ram"].is_number()) cfg.default_ram = std::clamp(b["default_ram"].get<int>(), 512, 262144);
           if (b.contains("java") && b["java"].is_string()) cfg.java = b["java"].get<std::string>().empty() ? "java" : b["java"].get<std::string>();
           if (b.contains("public_address")) cfg.public_address = b["public_address"];
+          if (b.contains("confirm_dialogs") && b["confirm_dialogs"].is_boolean()) cfg.confirm_dialogs = b["confirm_dialogs"].get<bool>();
           std::error_code ec; fs::create_directories(cfg.root, ec); save_config(); }
         reply(res, {{"ok", true}});
     });
@@ -1130,6 +1964,21 @@ void setup_routes(httplib::Server& svr) {
         const bool windows = false;
 #endif
         reply(res, {{"urls", urls}, {"port", config_port()}, {"windows", windows}});
+    });
+    svr.Get("/api/system", [](const Request&, Response& res) {
+        SysMem m = sys_mem();
+        json runs = json::array(); long long taken = 0;
+        {
+            std::lock_guard<std::mutex> l(g_run_m);
+            for (auto& [n, r] : g_run) {
+                if (!r->p.running()) continue;
+                long long ram = load_meta(root_dir() / n).value("ram", default_ram());
+                taken += ram;
+                runs.push_back({{"name", n}, {"allocated", ram}, {"used", pid_rss_mb((long long)r->p.pid)}});
+            }
+        }
+        reply(res, {{"total", m.total_mb}, {"available", m.avail_mb}, {"reserved", taken},
+                    {"cpu", cpu_percent()}, {"cpus", cpu_count()}, {"servers", runs}});
     });
     svr.Post("/api/firewall", [](const Request& req, Response& res) {
 #ifdef _WIN32
@@ -1224,7 +2073,11 @@ void setup_routes(httplib::Server& svr) {
     svr.Get(R"(/api/servers/([^/]+))", [](const Request& req, Response& res) {
         std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
         json j = server_json(d);
-        if (auto r = get_run(n)) if (r->p.running()) j["uptime"] = (long)(std::time(nullptr) - r->started);
+        if (auto r = get_run(n)) if (r->p.running()) {
+            j["uptime"] = (long)(std::time(nullptr) - r->started);
+            j["tps"] = r->tps.load();
+            j["rss"] = pid_rss_mb((long long)r->p.pid);
+        }
         if (req.has_param("brief")) return reply(res, j);
         std::error_code ec; int mods = 0; std::string cd = content_dir(j["loader"]);
         for (auto& e : fs::directory_iterator(d / cd, ec)) if (e.path().extension() == ".jar") mods++;
@@ -1316,6 +2169,23 @@ void setup_routes(httplib::Server& svr) {
         reply(res, {{"ok", true}});
     });
 
+    svr.Post(R"(/api/servers/([^/]+)/rename)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        std::string nn = trim(body(req).value("name", ""));
+        if (!safe_name(nn)) return fail(res, "name may only contain letters, numbers, spaces, - _ .");
+        if (nn == n) return reply(res, {{"ok", true}, {"name", nn}});
+        if (is_running(n)) return fail(res, "stop the server before renaming it");
+        std::error_code ec;
+        fs::path nd = root_dir() / nn;
+        if (fs::exists(nd, ec)) return fail(res, "a server with this name already exists");
+        fs::rename(d, nd, ec);
+        if (ec) return fail(res, "could not rename the folder: " + ec.message(), 500);
+        fs::rename(meta_path(d), meta_path(nd), ec);
+        { std::lock_guard<std::mutex> l(g_size_m); g_size_cache.erase(d.string()); }
+        dc_erase(n);
+        reply(res, {{"ok", true}, {"name", nn}});
+    });
+
     svr.Post(R"(/api/servers/([^/]+)/icon)", [](const Request& req, Response& res) {
         std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
         const std::string& b = req.body;
@@ -1404,6 +2274,29 @@ void setup_routes(httplib::Server& svr) {
         reply(res, {{"text", read_file(p, 400000)}});
     });
 
+    svr.Delete(R"(/api/servers/([^/]+)/log)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        std::string sub = req.get_param_value("dir"), f = req.get_param_value("file");
+        if ((sub != "logs" && sub != "crash-reports") || !safe_file(f)) return fail(res, "bad request");
+        if (is_running(n) && sub == "logs" && f == "latest.log") return fail(res, "stop the server before deleting the current log");
+        fs::path p = d / sub / f; std::error_code ec;
+        if (!fs::is_regular_file(p, ec)) return fail(res, "not found", 404);
+        fs::remove(p, ec);
+        if (ec) return fail(res, "could not delete the file: " + ec.message(), 500);
+        reply(res, {{"ok", true}});
+    });
+    svr.Delete(R"(/api/servers/([^/]+)/logs)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        int deleted = 0, skipped = 0; std::error_code ec;
+        for (auto sub : {"logs", "crash-reports"})
+            for (auto& e : fs::directory_iterator(d / sub, ec)) {
+                if (!e.is_regular_file(ec)) continue;
+                if (is_running(n) && sub == std::string("logs") && e.path().filename() == "latest.log") { skipped++; continue; }
+                if (fs::remove(e.path(), ec)) deleted++; else skipped++;
+            }
+        reply(res, {{"ok", true}, {"deleted", deleted}, {"skipped", skipped}});
+    });
+
     svr.Get(R"(/api/servers/([^/]+)/properties)", [](const Request& req, Response& res) {
         std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
         std::vector<std::string> order; auto m = read_props(d, &order); json out = json::array();
@@ -1422,9 +2315,161 @@ void setup_routes(httplib::Server& svr) {
         }
         reply(res, {{"ok", true}, {"note", is_running(n) ? "restart the server to apply changes" : ""}});
     });
+
+    svr.Get(R"(/api/servers/([^/]+)/whitelist)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        auto p = read_props(d);
+        bool online = !(p.count("online-mode") && p["online-mode"] == "false");
+        bool enabled = p.count("white-list") && p["white-list"] == "true";
+        json items = json::array();
+        for (auto& e : read_whitelist(d)) {
+            if (!e.is_object()) continue;
+            std::string nm = sget(e, "name"), id = sget(e, "uuid");
+            if (nm.empty()) continue;
+            items.push_back({{"name", nm}, {"uuid", id}, {"offline", id == offline_uuid(nm)}});
+        }
+        reply(res, {{"online_mode", online}, {"enabled", enabled}, {"running", is_running(n)}, {"items", items}});
+    });
+    svr.Post(R"(/api/servers/([^/]+)/whitelist/add)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        std::string player = trim(body(req).value("name", ""));
+        if (!safe_player(player)) return fail(res, "player names can only use letters, numbers and _, up to 16 characters");
+        auto p = read_props(d);
+        bool online = !(p.count("online-mode") && p["online-mode"] == "false");
+        if (is_running(n)) {
+            auto r = get_run(n);
+            if (!r || !r->p.running()) return fail(res, "server is not running");
+            r->push("[manager] whitelist add " + player);
+            r->p.write("whitelist add " + player + "\n");
+            return reply(res, {{"ok", true}, {"live", true}, {"name", player}});
+        }
+        std::string canonical = player, uuid;
+        if (online) {
+            try { uuid = mojang_uuid(player, canonical); } catch (std::exception& e) { return fail(res, e.what()); }
+        } else uuid = offline_uuid(player);
+        json wl = read_whitelist(d);
+        for (auto& e : wl)
+            if (e.is_object() && ci_eq(sget(e, "name"), canonical))
+                return reply(res, {{"ok", true}, {"already", true}, {"name", sget(e, "name")}});
+        wl.push_back({{"uuid", uuid}, {"name", canonical}});
+        write_whitelist(d, wl);
+        reply(res, {{"ok", true}, {"name", canonical}, {"uuid", uuid}});
+    });
+    svr.Post(R"(/api/servers/([^/]+)/whitelist/remove)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        std::string player = trim(body(req).value("name", ""));
+        if (!safe_player(player)) return fail(res, "bad player name");
+        if (is_running(n)) {
+            auto r = get_run(n);
+            if (!r || !r->p.running()) return fail(res, "server is not running");
+            r->push("[manager] whitelist remove " + player);
+            r->p.write("whitelist remove " + player + "\n");
+            return reply(res, {{"ok", true}, {"live", true}});
+        }
+        json wl = json::array(); bool found = false;
+        for (auto& e : read_whitelist(d)) {
+            if (e.is_object() && ci_eq(sget(e, "name"), player)) { found = true; continue; }
+            wl.push_back(e);
+        }
+        if (!found) return fail(res, player + " is not on the whitelist", 404);
+        write_whitelist(d, wl);
+        reply(res, {{"ok", true}});
+    });
+    svr.Post(R"(/api/servers/([^/]+)/whitelist/enabled)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        bool on = body(req).value("enabled", true);
+        if (is_running(n)) {
+            if (auto r = get_run(n)) r->p.write(std::string("whitelist ") + (on ? "on" : "off") + "\n");
+            return reply(res, {{"ok", true}, {"live", true}});
+        }
+        set_prop(d, "white-list", on ? "true" : "false");
+        reply(res, {{"ok", true}});
+    });
+
+    svr.Get(R"(/api/servers/([^/]+)/players)", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        try { reply(res, players_json(d)); }
+        catch (std::exception& e) { fail(res, std::string("could not read the player data: ") + e.what(), 500); }
+    });
+
+    svr.Get(R"(/api/servers/([^/]+)/players/([^/]+))", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        std::string u = uuid_norm(req.matches[2].str());
+        if (u.size() != 32) return fail(res, "invalid player id");
+        fs::path f = pd_file(d, u);
+        if (!fs::exists(f)) return fail(res, "no saved data for this player yet", 404);
+        NbtTag root; std::string err;
+        if (!nbt_load_file(f, root, err)) return fail(res, err, 422);
+        try {
+            json j = player_detail(root, u, uuid_names(d));
+            j["running"] = is_running(n);
+            auto props = read_props(d);
+            j["online_mode"] = !(props.count("online-mode") && ci_eq(props["online-mode"], "false"));
+            reply(res, j);
+        } catch (std::exception& e) {
+            fail(res, std::string("could not read the player data: ") + e.what(), 500);
+        }
+    });
+
+    svr.Post(R"(/api/servers/([^/]+)/players/([^/]+))", [](const Request& req, Response& res) {
+        std::string n; fs::path d; if (!resolve(req, res, n, d)) return;
+        if (is_running(n)) return fail(res, "stop the server before changing player data. it keeps players in memory and would overwrite the file.", 409);
+        std::string u = uuid_norm(req.matches[2].str());
+        if (u.size() != 32) return fail(res, "invalid player id");
+        fs::path f = pd_file(d, u);
+        if (!fs::exists(f)) return fail(res, "no saved data for this player yet", 404);
+        NbtTag root; std::string err;
+        if (!nbt_load_file(f, root, err)) return fail(res, err, 422);
+        json b;
+        try { b = body(req); } catch (std::exception&) { return fail(res, "invalid request"); }
+        if (!b.is_object()) return fail(res, "invalid request");
+        auto num = [&](const char* k, double def) { return b.contains(k) && b[k].is_number() ? b[k].get<double>() : def; };
+        try {
+            if (b.contains("health")) nbt_put_num(root, "Health", 5, std::clamp(num("health", 20.0), 0.0, 2000.0));
+            if (b.contains("food")) nbt_put_num(root, "foodLevel", 3, (double)std::clamp((int)num("food", 20.0), 0, 20));
+            if (b.contains("saturation")) nbt_put_num(root, "foodSaturationLevel", 5, std::clamp(num("saturation", 5.0), 0.0, 20.0));
+            if (b.contains("exhaustion")) nbt_put_num(root, "foodExhaustionLevel", 5, std::clamp(num("exhaustion", 0.0), 0.0, 20.0));
+            if (b.contains("xp_level")) nbt_put_num(root, "XpLevel", 3, (double)std::clamp((int)num("xp_level", 0.0), 0, 21863));
+            if (b.contains("xp_progress")) nbt_put_num(root, "XpP", 5, std::clamp(num("xp_progress", 0.0), 0.0, 1.0));
+            if (b.contains("xp_total")) nbt_put_num(root, "XpTotal", 3, (double)std::clamp((int64_t)num("xp_total", 0.0), (int64_t)0, (int64_t)2000000000));
+            if (b.contains("selected")) nbt_put_num(root, "SelectedItemSlot", 3, (double)std::clamp((int)num("selected", 0.0), 0, 8));
+            if (b.contains("gamemode")) nbt_put_num(root, "playerGameType", 3, (double)std::clamp((int)num("gamemode", 0.0), 0, 3));
+            if (b.contains("pos") && b["pos"].is_object()) {
+                auto& p = b["pos"];
+                auto comp = [&](const char* k, double def) { return p.contains(k) && p[k].is_number() ? p[k].get<double>() : def; };
+                double x = comp("x", 0), y = comp("y", 64), z = comp("z", 0);
+                if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) throw std::runtime_error("position must be a number");
+                nbt_set_pos(root, "Pos", 6, {std::clamp(x, -3.0e7, 3.0e7), std::clamp(y, -2048.0, 2048.0), std::clamp(z, -3.0e7, 3.0e7)});
+            }
+            if (b.contains("rot") && b["rot"].is_object()) {
+                auto& p = b["rot"];
+                double yaw = p.contains("yaw") && p["yaw"].is_number() ? p["yaw"].get<double>() : 0;
+                double pitch = p.contains("pitch") && p["pitch"].is_number() ? p["pitch"].get<double>() : 0;
+                if (!std::isfinite(yaw) || !std::isfinite(pitch)) throw std::runtime_error("rotation must be a number");
+                nbt_set_pos(root, "Rotation", 5, {yaw, std::clamp(pitch, -90.0, 90.0)});
+            }
+            bool modern = (int)nt_num(root, "DataVersion", 0) >= 3837;
+            if (b.contains("inventory")) {
+                if (!b["inventory"].is_array() || b["inventory"].size() > 200) return fail(res, "invalid inventory");
+                std::string e2;
+                nbt_set_items(root, "Inventory", b["inventory"], modern, e2);
+                if (!e2.empty()) return fail(res, e2);
+            }
+            if (b.contains("ender")) {
+                if (!b["ender"].is_array() || b["ender"].size() > 200) return fail(res, "invalid ender chest");
+                std::string e2;
+                nbt_set_items(root, "EnderItems", b["ender"], modern, e2);
+                if (!e2.empty()) return fail(res, e2);
+            }
+        } catch (std::exception& e) {
+            return fail(res, e.what());
+        }
+        if (!nbt_save_file(f, root)) return fail(res, "could not write the player data file", 500);
+        reply(res, {{"ok", true}});
+    });
 }
 
-int console_view(int port, const std::string& name) {
+int console_view(int port, const std::string& name, bool owned) {
 #ifdef _WIN32
     SetConsoleTitleA(("Server Manager - " + name).c_str());
 #endif
@@ -1508,11 +2553,21 @@ int console_view(int port, const std::string& name) {
     alive = false;
     input.detach();
     beat.detach();
+    std::cout << std::flush;
+    if (owned) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+#ifdef _WIN32
+        FreeConsole();
+        ExitProcess(0);
+#else
+        _exit(0);
+#endif
+    }
     return 0;
 }
 
 int main(int argc, char** argv) {
-    if (argc >= 4 && std::string(argv[1]) == "--console-view") return console_view(atoi(argv[2]), argv[3]);
+    if (argc >= 4 && std::string(argv[1]) == "--console-view") return console_view(atoi(argv[2]), argv[3], argc >= 5 && std::string(argv[4]) == "window");
 #ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);
 #endif
